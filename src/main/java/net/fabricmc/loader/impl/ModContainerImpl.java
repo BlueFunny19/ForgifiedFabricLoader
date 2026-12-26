@@ -16,34 +16,59 @@
 
 package net.fabricmc.loader.impl;
 
+import java.nio.file.Path;
+import java.util.Collection;
+import java.util.List;
+import java.util.Optional;
+
 import net.fabricmc.loader.api.ModContainer;
 import net.fabricmc.loader.api.metadata.ModOrigin;
-import net.fabricmc.loader.impl.discovery.BuiltinMetadataWrapper;
+import net.fabricmc.loader.impl.discovery.FMLMetadataWrapper;
 import net.fabricmc.loader.impl.metadata.LoaderModMetadata;
 import net.fabricmc.loader.impl.metadata.ModOriginImpl;
-import net.neoforged.neoforgespi.language.IModInfo;
 
-import java.nio.file.Path;
-import java.util.*;
-import java.util.stream.Collectors;
+import net.neoforged.neoforgespi.language.IModInfo;
 
 @SuppressWarnings("deprecation")
 public class ModContainerImpl extends net.fabricmc.loader.ModContainer {
     private final IModInfo modInfo;
     private final LoaderModMetadata metadata;
     private final ModOrigin origin;
-    private final Collection<String> childModIds;
 
     public ModContainerImpl(IModInfo modInfo) {
-        this(modInfo, Optional.ofNullable((LoaderModMetadata) modInfo.getOwningFile().getFileProperties().get("metadata"))
-                .orElseGet(() -> new BuiltinMetadataWrapper(new FMLModMetadata(modInfo))));
+        this(modInfo, readMetadata(modInfo));
+    }
+
+    private static LoaderModMetadata readMetadata(IModInfo info) {
+        var properties = info.getOwningFile().getFileProperties();
+        // Older Connector jars used the unqualified key. Other mods can also use that name.
+        Object value = properties.getOrDefault(Constants.METADATA, properties.get("metadata"));
+        if (value instanceof LoaderModMetadata metadata) {
+            return metadata;
+        }
+
+        return new FMLMetadataWrapper(new FMLModMetadata(info));
     }
 
     public ModContainerImpl(IModInfo modInfo, LoaderModMetadata metadata) {
         this.modInfo = modInfo;
         this.metadata = metadata;
-        this.origin = new ModOriginImpl(List.of(this.modInfo.getOwningFile().getFile().getFilePath()));
-        this.childModIds = modInfo.getOwningFile().getMods().stream().filter(other -> other != modInfo).map(IModInfo::getDisplayName).collect(Collectors.toSet());
+        this.origin = readOrigin(modInfo);
+    }
+
+    private static ModOrigin readOrigin(IModInfo info) {
+        var owner = info.getOwningFile();
+        if (owner.getFileProperties().get(Constants.ORIGIN) instanceof ModOrigin origin) {
+            return origin;
+        }
+
+        var file = owner.getFile();
+        var parent = file.getDiscoveryAttributes().parent();
+        if (parent != null && !parent.getModInfos().isEmpty()) {
+            return new ModOriginImpl(parent.getModInfos().getFirst().getModId(), file.getFilePath().toString());
+        }
+
+        return new ModOriginImpl(List.of(file.getFilePath()));
     }
 
     @Override
@@ -58,11 +83,12 @@ public class ModContainerImpl extends net.fabricmc.loader.ModContainer {
 
     @Override
     public List<Path> getCodeSourcePaths() {
-        return getRootPaths();
+        return List.of(this.modInfo.getOwningFile().getFile().getFilePath());
     }
 
     @Override
     public Path getRootPath() {
+        // SecureJar owns this filesystem, including any filtered or merged paths.
         return this.modInfo.getOwningFile().getFile().findResource("/");
     }
 
@@ -78,20 +104,19 @@ public class ModContainerImpl extends net.fabricmc.loader.ModContainer {
 
     @Override
     public Optional<ModContainer> getContainingMod() {
-        return Optional.empty();
+        if (this.origin.getKind() != ModOrigin.Kind.NESTED) {
+            return Optional.empty();
+        }
+
+        return FabricLoaderImpl.INSTANCE.getModContainer(this.origin.getParentModId());
     }
 
     @Override
     public Collection<ModContainer> getContainedMods() {
-        if (this.childModIds.isEmpty()) return Collections.emptyList();
-
-        List<ModContainer> ret = new ArrayList<>(this.childModIds.size());
-
-        for (String id : this.childModIds) {
-            FabricLoaderImpl.INSTANCE.getModContainer(id).ifPresent(ret::add);
-        }
-
-        return ret;
+        return FabricLoaderImpl.INSTANCE.getAllMods().stream()
+                .filter(mod -> mod.getOrigin().getKind() == ModOrigin.Kind.NESTED)
+                .filter(mod -> mod.getOrigin().getParentModId().equals(this.modInfo.getModId()))
+                .toList();
     }
 
     @Deprecated

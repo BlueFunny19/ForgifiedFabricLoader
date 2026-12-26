@@ -16,21 +16,32 @@
 
 package net.fabricmc.loader.impl;
 
+import static cpw.mods.modlauncher.api.LambdaExceptionUtils.uncheck;
+
+import java.util.Collection;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.stream.Stream;
+
 import com.electronwill.nightconfig.core.UnmodifiableConfig;
 import com.mojang.logging.LogUtils;
 import net.fabricmc.loader.api.Version;
-import net.fabricmc.loader.api.metadata.*;
+import net.fabricmc.loader.api.metadata.ContactInformation;
+import net.fabricmc.loader.api.metadata.CustomValue;
+import net.fabricmc.loader.api.metadata.ModDependency;
+import net.fabricmc.loader.api.metadata.ModEnvironment;
+import net.fabricmc.loader.api.metadata.ModMetadata;
+import net.fabricmc.loader.api.metadata.Person;
 import net.fabricmc.loader.impl.metadata.CustomValueImpl;
 import net.fabricmc.loader.impl.metadata.SimplePerson;
-import net.neoforged.neoforgespi.language.IModInfo;
 import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
 
-import java.util.*;
-import java.util.stream.Collectors;
-import java.util.stream.Stream;
-
-import static cpw.mods.modlauncher.api.LambdaExceptionUtils.uncheck;
+import net.neoforged.neoforgespi.language.IModInfo;
 
 public class FMLModMetadata implements ModMetadata {
     private static final Logger LOGGER = LogUtils.getLogger();
@@ -44,11 +55,14 @@ public class FMLModMetadata implements ModMetadata {
         this.modInfo = modInfo;
         this.version = uncheck(() -> Version.parse(this.modInfo.getVersion().toString()));
         this.authors = modInfo.getConfig().getConfigElement("authors").stream()
-            .flatMap(obj -> obj instanceof List list ? ((List<String>) list).stream() : Stream.of(obj.toString().split(",")))
-            .<Person>map(SimplePerson::new)
-            .toList();
-        this.customValues = this.modInfo.getModProperties().entrySet().stream()
-                .collect(Collectors.toUnmodifiableMap(Map.Entry::getKey, e -> convertModProperty(e.getValue())));
+                .flatMap(value -> value instanceof List<?> list
+                        ? list.stream().map(Object::toString)
+                        : Stream.of(value.toString().split(",")))
+                .map(String::trim)
+                .filter(name -> !name.isBlank())
+                .<Person>map(SimplePerson::new)
+                .toList();
+        this.customValues = convertProperties(modInfo.getModProperties());
     }
 
     @Override
@@ -63,15 +77,27 @@ public class FMLModMetadata implements ModMetadata {
 
     @Override
     public Collection<String> getProvides() {
-        List<String> modProvides = new ArrayList<>(this.modInfo.getConfig().<List<String>>getConfigElement("provides").orElseGet(List::of));
-        // Make a guess and convert the modid into a fabric-styled one to increase dependency resolution success rate
-        // Certain cross-platform mods such as Cloth Config use an underscored modid on Forge, while using a hyphenated one on Fabric
-        if (modProvides.isEmpty() && getId().contains("_")) {
-            String normalized = getId().replace('_', '-');
-            modProvides.add(normalized);
+        Set<String> aliases = new LinkedHashSet<>();
+        // Existing 1.21.1 providers, including Forgified Fabric API, use the old [[mods]] key.
+        this.modInfo.getConfig().getConfigElement("provides").ifPresent(value -> addAliases(aliases, value));
+        addAliases(aliases, this.modInfo.getModProperties().get(Constants.PROVIDES));
+
+        if (aliases.isEmpty() && getId().contains("_")) {
+            aliases.add(getId().replace('_', '-'));
         }
-        modProvides.addAll(FabricLoaderImpl.INSTANCE.getModAliases(getId()));
-        return modProvides;
+
+        aliases.addAll(FabricLoaderImpl.INSTANCE.getModAliases(getId()));
+        return aliases;
+    }
+
+    private static void addAliases(Set<String> aliases, Object value) {
+        if (value instanceof List<?> names) {
+            for (Object name : names) {
+                if (name instanceof String id) {
+                    aliases.add(id);
+                }
+            }
+        }
     }
 
     @Override
@@ -126,7 +152,7 @@ public class FMLModMetadata implements ModMetadata {
 
     @Override
     public boolean containsCustomValue(String key) {
-        return this.modInfo.getModProperties().containsKey(key);
+        return this.customValues.containsKey(key);
     }
 
     @Override
@@ -144,33 +170,38 @@ public class FMLModMetadata implements ModMetadata {
         return containsCustomValue(key);
     }
 
-    @Nullable
+    private static Map<String, CustomValue> convertProperties(Map<?, ?> properties) {
+        Map<String, CustomValue> result = new LinkedHashMap<>();
+        properties.forEach((key, value) -> {
+            if (key instanceof String name) {
+                result.put(name, convertModProperty(value));
+            }
+        });
+        return Map.copyOf(result);
+    }
+
     private static CustomValue convertModProperty(@Nullable Object value) {
-        switch (value) {
-            case null -> {
-                return CustomValueImpl.NULL;
-            }
+        return switch (value) {
+            case null -> CustomValueImpl.NULL;
+            case CustomValue custom -> custom;
             case UnmodifiableConfig config -> {
-                Map<String, CustomValue> entries = config.entrySet().stream()
-                        .collect(Collectors.toMap(UnmodifiableConfig.Entry::getKey, e -> convertModProperty(e.getValue())));
-                return new CustomValueImpl.ObjectImpl(entries);
+                Map<String, CustomValue> entries = new LinkedHashMap<>();
+                for (var entry : config.entrySet()) {
+                    entries.put(entry.getKey(), convertModProperty(entry.getValue()));
+                }
+                yield new CustomValueImpl.ObjectImpl(entries);
             }
-            case ArrayList<?> list -> {
-                List<CustomValue> contents = list.stream().map(FMLModMetadata::convertModProperty).toList();
-                return new CustomValueImpl.ArrayImpl(contents);
+            case Map<?, ?> map -> new CustomValueImpl.ObjectImpl(convertProperties(map));
+            case List<?> list -> new CustomValueImpl.ArrayImpl(list.stream()
+                    .map(FMLModMetadata::convertModProperty)
+                    .toList());
+            case Boolean flag -> flag ? CustomValueImpl.BOOLEAN_TRUE : CustomValueImpl.BOOLEAN_FALSE;
+            case String text -> new CustomValueImpl.StringImpl(text);
+            case Number number -> new CustomValueImpl.NumberImpl(number);
+            default -> {
+                LOGGER.debug("Unsupported NeoForge mod property type {}", value.getClass().getName());
+                yield CustomValueImpl.NULL;
             }
-            case Boolean b -> {
-                return b ? CustomValueImpl.BOOLEAN_TRUE : CustomValueImpl.BOOLEAN_FALSE;
-            }
-            case String str -> {
-                return new CustomValueImpl.StringImpl(str);
-            }
-            case Number num -> {
-                return new CustomValueImpl.NumberImpl(num);
-            }
-            default -> {}
-        }
-        LOGGER.warn("Ignoring custom mod property value '{}' of unsupported type '{}'", value, value.getClass().getName());
-        return null;
+        };
     }
 }
