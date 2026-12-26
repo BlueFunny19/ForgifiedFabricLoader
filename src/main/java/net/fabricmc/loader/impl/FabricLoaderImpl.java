@@ -16,6 +16,24 @@
 
 package net.fabricmc.loader.impl;
 
+import java.io.File;
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.lang.reflect.Field;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.function.Consumer;
+import java.util.function.Supplier;
+
 import com.google.common.base.Suppliers;
 import com.google.common.collect.HashMultimap;
 import com.google.common.collect.Multimap;
@@ -28,22 +46,19 @@ import net.fabricmc.loader.api.ObjectShare;
 import net.fabricmc.loader.api.entrypoint.EntrypointContainer;
 import net.fabricmc.loader.impl.entrypoint.EntrypointStorage;
 import net.fabricmc.loader.impl.metadata.EntrypointMetadata;
+import net.fabricmc.loader.impl.util.Arguments;
 import net.fabricmc.loader.impl.util.DefaultLanguageAdapter;
 import net.fabricmc.loader.impl.util.ExceptionUtil;
 import net.fabricmc.loader.impl.util.log.Log;
 import net.fabricmc.loader.impl.util.log.LogCategory;
+
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.fml.loading.FMLEnvironment;
 import net.neoforged.fml.loading.FMLLoader;
 import net.neoforged.fml.loading.FMLPaths;
+import net.neoforged.fml.loading.LoadingModList;
 import net.neoforged.neoforgespi.language.IModInfo;
-
-import java.io.File;
-import java.lang.reflect.Field;
-import java.nio.file.Path;
-import java.util.*;
-import java.util.function.Consumer;
-import java.util.function.Supplier;
+import net.neoforged.neoforgespi.locating.ForgeFeature;
 
 @SuppressWarnings("deprecation")
 public final class FabricLoaderImpl extends net.fabricmc.loader.FabricLoader {
@@ -52,6 +67,7 @@ public final class FabricLoaderImpl extends net.fabricmc.loader.FabricLoader {
     private final Map<String, ModContainerImpl> modMap = new HashMap<>();
     private final List<ModContainerImpl> mods = new ArrayList<>();
     private final Multimap<String, String> modAliases = HashMultimap.create();
+    private final Set<String> ignoredMods = new HashSet<>();
 
     private final Map<String, Supplier<LanguageAdapter>> adapterMap = new HashMap<>();
     private final EntrypointStorage entrypointStorage = new EntrypointStorage();
@@ -61,16 +77,17 @@ public final class FabricLoaderImpl extends net.fabricmc.loader.FabricLoader {
 
     private String[] launchArgs;
     private boolean loadedFMLMods;
+    private boolean setupDone;
 
     private FabricLoaderImpl() {
     }
 
     @Override
-	public String getRawGameVersion() {
-		return FMLLoader.versionInfo().mcVersion();
-	}
+    public String getRawGameVersion() {
+        return FMLLoader.versionInfo().mcVersion();
+    }
 
-	@Override
+    @Override
     public Object getGameInstance() {
         throw new UnsupportedOperationException();
     }
@@ -135,10 +152,11 @@ public final class FabricLoaderImpl extends net.fabricmc.loader.FabricLoader {
                 invoker.accept(container.getEntrypoint());
             } catch (Throwable t) {
                 exception = ExceptionUtil.gatherExceptions(t,
-                    exception,
-                    exc -> new RuntimeException(String.format("Could not execute entrypoint stage '%s' due to errors, provided by '%s' at '%s'!",
-                        key, container.getProvider().getMetadata().getId(), container.getDefinition()),
-                        exc));
+                        exception,
+                        exc -> new RuntimeException(String.format(
+                                "Could not execute entrypoint stage '%s' due to errors, provided by '%s' at '%s'!",
+                                key, container.getProvider().getMetadata().getId(), container.getDefinition()),
+                                exc));
             }
         }
 
@@ -147,7 +165,7 @@ public final class FabricLoaderImpl extends net.fabricmc.loader.FabricLoader {
         }
     }
 
-	@Override
+    @Override
     public MappingResolverImpl getMappingResolver() {
         if (mappingResolver == null) {
             synchronized (this) {
@@ -185,18 +203,19 @@ public final class FabricLoaderImpl extends net.fabricmc.loader.FabricLoader {
     }
 
     @Override
-    public String[] getLaunchArguments(boolean sanitize) {
+    public synchronized String[] getLaunchArguments(boolean sanitize) {
         if (launchArgs == null) {
             try {
                 Field argumentHandlerField = Launcher.class.getDeclaredField("argumentHandler");
                 argumentHandlerField.setAccessible(true);
                 ArgumentHandler handler = (ArgumentHandler) argumentHandlerField.get(Launcher.INSTANCE);
                 launchArgs = handler.buildArgumentList();
-            } catch (Throwable t) {
-                throw new RuntimeException(t);
+            } catch (ReflectiveOperationException e) {
+                throw new IllegalStateException("Cannot read ModLauncher arguments", e);
             }
         }
-        return launchArgs;
+
+        return sanitize ? Arguments.sanitize(launchArgs) : launchArgs.clone();
     }
 
     public boolean hasEntrypoints(String key) {
@@ -207,20 +226,33 @@ public final class FabricLoaderImpl extends net.fabricmc.loader.FabricLoader {
         return entrypointStorage.getModInstances().get(modid);
     }
 
-    public void addFmlMods(List<? extends IModInfo> fmlMods) {
-        if (!loadedFMLMods) {
-            for (IModInfo mod : fmlMods) {
-                ModContainerImpl container = new ModContainerImpl(mod);
-                if (modMap.put(mod.getModId(), container) != null) {
-                    throw new IllegalStateException("Duplicate fml mod with metadata: " + mod.getModId());
-                }
-                mods.add(container);
-                for (String provides : container.getMetadata().getProvides()) {
-                    modMap.putIfAbsent(provides, container);
-                }
-            }
-            loadedFMLMods = true;
+    public synchronized void addFmlMods(List<? extends IModInfo> fmlMods) {
+        if (loadedFMLMods) {
+            return;
         }
+
+        adapterMap.put("default", () -> DefaultLanguageAdapter.INSTANCE);
+        for (IModInfo mod : fmlMods) {
+            String id = mod.getModId();
+            if (ignoredMods.contains(id)) {
+                continue;
+            }
+
+            ModContainerImpl container = new ModContainerImpl(mod);
+            if (modMap.putIfAbsent(id, container) != null) {
+                throw new IllegalStateException("Duplicate FML mod ID: " + id);
+            }
+            mods.add(container);
+        }
+
+        // A real ID always wins over another mod's alias, regardless of discovery order.
+        for (ModContainerImpl container : mods) {
+            for (String alias : container.getMetadata().getProvides()) {
+                modMap.putIfAbsent(alias, container);
+            }
+        }
+
+        loadedFMLMods = true;
     }
 
     public void aliasMods(Multimap<String, String> aliases) {
@@ -231,24 +263,52 @@ public final class FabricLoaderImpl extends net.fabricmc.loader.FabricLoader {
         return modAliases.get(modid);
     }
 
-    public void setup() {
+    public void ignoreMods(Collection<String> ids) {
+        ignoredMods.addAll(ids);
+    }
+
+    public synchronized void setup() {
+        if (setupDone) {
+            return;
+        }
+
+        if (!loadedFMLMods) {
+            addFmlMods(LoadingModList.get().getMods());
+        }
         setupLanguageAdapters();
         setupMods();
+        registerLoaderFeature();
+        setupDone = true;
+    }
+
+    private static void registerLoaderFeature() {
+        String path = "/net/fabricmc/loader/fabric_loader_version";
+        try (var stream = FabricLoaderImpl.class.getResourceAsStream(path)) {
+            if (stream != null) {
+                String version = new String(stream.readAllBytes(), StandardCharsets.UTF_8).trim();
+                var feature = ForgeFeature.VersionFeatureTest.forVersionString(IModInfo.DependencySide.BOTH, version);
+                ForgeFeature.registerFeature("fabricLoader", feature);
+            }
+        } catch (IOException e) {
+            throw new UncheckedIOException("Cannot read the Fabric Loader version", e);
+        }
     }
 
     private void setupLanguageAdapters() {
-        adapterMap.put("default", () -> DefaultLanguageAdapter.INSTANCE);
-
         for (ModContainerImpl mod : mods) {
-            // add language adapters
-            for (Map.Entry<String, String> laEntry : mod.getInfo().getLanguageAdapterDefinitions().entrySet()) {
+            for (Map.Entry<String, String> laEntry : mod.getMetadata().getLanguageAdapterDefinitions().entrySet()) {
                 if (adapterMap.containsKey(laEntry.getKey())) {
-                    throw new RuntimeException("Duplicate language adapter key: " + laEntry.getKey() + "! (" + laEntry.getValue() + ", " + adapterMap.get(laEntry.getKey()).getClass().getName() + ")");
+                    throw new IllegalStateException("Duplicate language adapter " + laEntry.getKey()
+                            + " in mod " + mod.getMetadata().getId());
                 }
 
                 Supplier<LanguageAdapter> supplier = Suppliers.memoize(() -> {
                     try {
-                        return (LanguageAdapter) Class.forName(laEntry.getValue(), true, Thread.currentThread().getContextClassLoader()).getDeclaredConstructor().newInstance();
+                        var loader = Thread.currentThread().getContextClassLoader();
+                        return Class.forName(laEntry.getValue(), true, loader)
+                                .asSubclass(LanguageAdapter.class)
+                                .getDeclaredConstructor()
+                                .newInstance();
                     } catch (Exception e) {
                         throw new RuntimeException("Failed to instantiate language adapter: " + laEntry.getKey(), e);
                     }
@@ -261,18 +321,19 @@ public final class FabricLoaderImpl extends net.fabricmc.loader.FabricLoader {
     private void setupMods() {
         for (ModContainerImpl mod : mods) {
             try {
-                for (String in : mod.getInfo().getOldInitializers()) {
-                    String adapter = mod.getInfo().getOldStyleLanguageAdapter();
+                for (String in : mod.getMetadata().getOldInitializers()) {
+                    String adapter = mod.getMetadata().getOldStyleLanguageAdapter();
                     entrypointStorage.addDeprecated(mod, adapter, in);
                 }
 
-                for (String key : mod.getInfo().getEntrypointKeys()) {
-                    for (EntrypointMetadata in : mod.getInfo().getEntrypoints(key)) {
+                for (String key : mod.getMetadata().getEntrypointKeys()) {
+                    for (EntrypointMetadata in : mod.getMetadata().getEntrypoints(key)) {
                         entrypointStorage.add(mod, key, in, adapterMap);
                     }
                 }
             } catch (Exception e) {
-                throw new RuntimeException(String.format("Failed to setup mod %s (%s)", mod.getInfo().getName(), mod.getOrigin()), e);
+                throw new RuntimeException(
+                        String.format("Failed to setup mod %s (%s)", mod.getMetadata().getName(), mod.getOrigin()), e);
             }
         }
     }
@@ -284,7 +345,9 @@ public final class FabricLoaderImpl extends net.fabricmc.loader.FabricLoader {
         private static FabricLoaderImpl instance;
 
         public static FabricLoaderImpl get() {
-            if (instance == null) instance = new FabricLoaderImpl();
+            if (instance == null) {
+                instance = new FabricLoaderImpl();
+            }
 
             return instance;
         }

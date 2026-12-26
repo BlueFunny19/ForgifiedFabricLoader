@@ -17,39 +17,28 @@
 package net.fabricmc.loader.impl.launch;
 
 import net.fabricmc.loader.impl.util.LoaderUtil;
-import net.fabricmc.loader.impl.util.SystemProperties;
-import net.neoforged.fml.loading.FMLEnvironment;
+
 import net.neoforged.fml.loading.FMLLoader;
 
 public final class MappingConfiguration {
-	private final String gameId = "minecraft";
-	private final String gameVersion = FMLLoader.versionInfo().mcVersion();
-//	private TinyTree mappings;
+    public String getGameId() {
+        return "minecraft";
+    }
 
-	public String getGameId() {
-		return gameId;
-	}
+    public String getGameVersion() {
+        return FMLLoader.versionInfo().mcVersion();
+    }
 
-	public String getGameVersion() {
-		return gameVersion;
-	}
+    public boolean matches(String gameId, String gameVersion) {
+        return (gameId == null || gameId.equals(getGameId()))
+                && (gameVersion == null || gameVersion.equals(getGameVersion()));
+    }
 
-	public boolean matches(String gameId, String gameVersion) {
-		return (this.gameId == null || gameId == null || gameId.equals(this.gameId))
-				&& (this.gameVersion == null || gameVersion == null || gameVersion.equals(this.gameVersion));
-	}
+    public String getTargetNamespace() {
+        return LoaderUtil.RUNTIME_MAPPING;
+    }
 
-//	public TinyTree getMappings() {
-//		initialize();
-//
-//		return mappings;
-//	}
-
-	public String getTargetNamespace() {
-		return LoaderUtil.RUNTIME_MAPPING;
-	}
-
-	public boolean requiresPackageAccessHack() {
-		return false;
-	}
+    public boolean requiresPackageAccessHack() {
+        return false;
+    }
 }
