@@ -16,31 +16,41 @@
 
 package net.fabricmc.test;
 
+import net.fabricmc.loader.impl.util.Arguments;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 
-import net.fabricmc.loader.impl.util.Arguments;
-
 public class ArgumentParsingTests {
-	@Test
-	public void parseNormal() {
-		Arguments arguments = new Arguments();
-		arguments.parse(new String[]{"--clientId", "123", "--xuid", "abc", "--versionType", "release"});
-		arguments.put("versionType", "Fabric");
+    @Test
+    public void sanitizeKeepsOrdinaryFlagsAndLeavesTheOriginalIntact() {
+        String[] args = {
+                "--accessToken", "example", "--clientId=test", "--XUID", "--version", "1.21.1",
+                "--proxyPass", "example", "--uuid", "id", "--demo", "--username", "name", "--session"
+        };
 
-		Assertions.assertEquals(arguments.keys().size(), 3);
-		Assertions.assertEquals(arguments.get("xuid"), "abc");
-		Assertions.assertEquals(arguments.get("versionType"), "Fabric");
-	}
+        Assertions.assertArrayEquals(new String[]{"--version", "1.21.1", "--demo"}, Arguments.sanitize(args));
+        Assertions.assertEquals("example", args[1]);
+    }
 
-	@Test
-	public void parseMissing() {
-		Arguments arguments = new Arguments();
-		arguments.parse(new String[]{"--clientId", "123", "--xuid", "--versionType", "release"});
-		arguments.put("versionType", "Fabric");
+    @Test
+    public void parseNormal() {
+        Arguments arguments = new Arguments();
+        arguments.parse(new String[]{"--clientId", "123", "--xuid", "abc", "--versionType", "release"});
+        arguments.put("versionType", "Fabric");
 
-		Assertions.assertEquals(arguments.keys().size(), 3);
-		Assertions.assertEquals(arguments.get("xuid"), "");
-		Assertions.assertEquals(arguments.get("versionType"), "Fabric");
-	}
+        Assertions.assertEquals(arguments.keys().size(), 3);
+        Assertions.assertEquals(arguments.get("xuid"), "abc");
+        Assertions.assertEquals(arguments.get("versionType"), "Fabric");
+    }
+
+    @Test
+    public void parseMissing() {
+        Arguments arguments = new Arguments();
+        arguments.parse(new String[]{"--clientId", "123", "--xuid", "--versionType", "release"});
+        arguments.put("versionType", "Fabric");
+
+        Assertions.assertEquals(arguments.keys().size(), 3);
+        Assertions.assertEquals(arguments.get("xuid"), "");
+        Assertions.assertEquals(arguments.get("versionType"), "Fabric");
+    }
 }

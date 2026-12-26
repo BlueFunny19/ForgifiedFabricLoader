@@ -22,92 +22,115 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 public final class Arguments {
-	// set the game version for the builtin game mod/dependencies, bypassing auto-detection
-	public static final String GAME_VERSION = SystemProperties.GAME_VERSION;
-	// additional mods to load (path separator separated paths, @ prefix for meta-file with each line referencing an actual file)
-	public static final String ADD_MODS = SystemProperties.ADD_MODS;
+    // set the game version for the builtin game mod/dependencies, bypassing auto-detection
+    public static final String GAME_VERSION = SystemProperties.GAME_VERSION;
+    // additional mods to load (path separator separated paths, @ prefix for meta-file with each line referencing an
+    // actual file)
+    public static final String ADD_MODS = SystemProperties.ADD_MODS;
 
-	private final Map<String, String> values;
-	private final List<String> extraArgs;
+    private static final Set<String> SENSITIVE_ARGUMENTS = Set.of(
+            "--accesstoken", "--clientid", "--profileproperties", "--proxypass", "--proxyuser",
+            "--username", "--userproperties", "--uuid", "--xuid", "--session", "--password");
 
-	public Arguments() {
-		values = new LinkedHashMap<>();
-		extraArgs = new ArrayList<>();
-	}
+    public static String[] sanitize(String[] arguments) {
+        List<String> result = new ArrayList<>();
+        for (int index = 0; index < arguments.length; index++) {
+            String argument = arguments[index];
+            int separator = argument.indexOf('=');
+            String key = separator < 0 ? argument : argument.substring(0, separator);
+            if (!SENSITIVE_ARGUMENTS.contains(key.toLowerCase(Locale.ROOT))) {
+                result.add(argument);
+            } else if (separator < 0 && index + 1 < arguments.length && !arguments[index + 1].startsWith("--")) {
+                // Both "--key value" and "--key=value" are accepted by the launcher.
+                index++;
+            }
+        }
+        return result.toArray(String[]::new);
+    }
 
-	public Collection<String> keys() {
-		return values.keySet();
-	}
+    private final Map<String, String> values;
+    private final List<String> extraArgs;
 
-	public List<String> getExtraArgs() {
-		return Collections.unmodifiableList(extraArgs);
-	}
+    public Arguments() {
+        values = new LinkedHashMap<>();
+        extraArgs = new ArrayList<>();
+    }
 
-	public boolean containsKey(String key) {
-		return values.containsKey(key);
-	}
+    public Collection<String> keys() {
+        return values.keySet();
+    }
 
-	public String get(String key) {
-		return values.get(key);
-	}
+    public List<String> getExtraArgs() {
+        return Collections.unmodifiableList(extraArgs);
+    }
 
-	public String getOrDefault(String key, String value) {
-		return values.getOrDefault(key, value);
-	}
+    public boolean containsKey(String key) {
+        return values.containsKey(key);
+    }
 
-	public void put(String key, String value) {
-		values.put(key, value);
-	}
+    public String get(String key) {
+        return values.get(key);
+    }
 
-	public void addExtraArg(String value) {
-		extraArgs.add(value);
-	}
+    public String getOrDefault(String key, String value) {
+        return values.getOrDefault(key, value);
+    }
 
-	public void parse(String[] args) {
-		parse(Arrays.asList(args));
-	}
+    public void put(String key, String value) {
+        values.put(key, value);
+    }
 
-	public void parse(List<String> args) {
-		for (int i = 0; i < args.size(); i++) {
-			String arg = args.get(i);
+    public void addExtraArg(String value) {
+        extraArgs.add(value);
+    }
 
-			if (arg.startsWith("--") && i < args.size() - 1) {
-				String value = args.get(i + 1);
+    public void parse(String[] args) {
+        parse(Arrays.asList(args));
+    }
 
-				if (value.startsWith("--")) {
-					// Give arguments that have no value an empty string.
-					value = "";
-				} else {
-					i += 1;
-				}
+    public void parse(List<String> args) {
+        for (int i = 0; i < args.size(); i++) {
+            String arg = args.get(i);
 
-				values.put(arg.substring(2), value);
-			} else {
-				extraArgs.add(arg);
-			}
-		}
-	}
+            if (arg.startsWith("--") && i < args.size() - 1) {
+                String value = args.get(i + 1);
 
-	public String[] toArray() {
-		String[] newArgs = new String[values.size() * 2 + extraArgs.size()];
-		int i = 0;
+                if (value.startsWith("--")) {
+                    // Give arguments that have no value an empty string.
+                    value = "";
+                } else {
+                    i += 1;
+                }
 
-		for (String s : values.keySet()) {
-			newArgs[i++] = "--" + s;
-			newArgs[i++] = values.get(s);
-		}
+                values.put(arg.substring(2), value);
+            } else {
+                extraArgs.add(arg);
+            }
+        }
+    }
 
-		for (String s : extraArgs) {
-			newArgs[i++] = s;
-		}
+    public String[] toArray() {
+        String[] newArgs = new String[values.size() * 2 + extraArgs.size()];
+        int i = 0;
 
-		return newArgs;
-	}
+        for (String s : values.keySet()) {
+            newArgs[i++] = "--" + s;
+            newArgs[i++] = values.get(s);
+        }
 
-	public String remove(String s) {
-		return values.remove(s);
-	}
+        for (String s : extraArgs) {
+            newArgs[i++] = s;
+        }
+
+        return newArgs;
+    }
+
+    public String remove(String s) {
+        return values.remove(s);
+    }
 }
