@@ -39,6 +39,10 @@ public class ModContainerImpl extends net.fabricmc.loader.ModContainer {
         this(modInfo, readMetadata(modInfo));
     }
 
+    ModContainerImpl(IModInfo modInfo, ModOrigin origin) {
+        this(modInfo, readMetadata(modInfo), origin);
+    }
+
     private static LoaderModMetadata readMetadata(IModInfo info) {
         var properties = info.getOwningFile().getFileProperties();
         // Older Connector jars used the unqualified key. Other mods can also use that name.
@@ -51,18 +55,17 @@ public class ModContainerImpl extends net.fabricmc.loader.ModContainer {
     }
 
     public ModContainerImpl(IModInfo modInfo, LoaderModMetadata metadata) {
+        this(modInfo, metadata, null);
+    }
+
+    private ModContainerImpl(IModInfo modInfo, LoaderModMetadata metadata, ModOrigin origin) {
         this.modInfo = modInfo;
         this.metadata = metadata;
-        this.origin = readOrigin(modInfo);
+        this.origin = origin != null ? origin : readOrigin(modInfo);
     }
 
     private static ModOrigin readOrigin(IModInfo info) {
-        var owner = info.getOwningFile();
-        if (owner.getFileProperties().get(Constants.ORIGIN) instanceof ModOrigin origin) {
-            return origin;
-        }
-
-        var file = owner.getFile();
+        var file = info.getOwningFile().getFile();
         var parent = file.getDiscoveryAttributes().parent();
         if (parent != null && !parent.getModInfos().isEmpty()) {
             return new ModOriginImpl(parent.getModInfos().getFirst().getModId(), file.getFilePath().toString());

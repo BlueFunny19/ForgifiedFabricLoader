@@ -44,6 +44,7 @@ import net.fabricmc.loader.api.LanguageAdapter;
 import net.fabricmc.loader.api.ModContainer;
 import net.fabricmc.loader.api.ObjectShare;
 import net.fabricmc.loader.api.entrypoint.EntrypointContainer;
+import net.fabricmc.loader.api.metadata.ModOrigin;
 import net.fabricmc.loader.impl.entrypoint.EntrypointStorage;
 import net.fabricmc.loader.impl.metadata.EntrypointMetadata;
 import net.fabricmc.loader.impl.util.Arguments;
@@ -59,11 +60,13 @@ import net.neoforged.fml.loading.FMLPaths;
 import net.neoforged.fml.loading.LoadingModList;
 import net.neoforged.neoforgespi.language.IModInfo;
 import net.neoforged.neoforgespi.locating.ForgeFeature;
+import net.neoforged.neoforgespi.locating.IModFile;
 
 @SuppressWarnings("deprecation")
 public final class FabricLoaderImpl extends net.fabricmc.loader.FabricLoader {
     public static final FabricLoaderImpl INSTANCE = InitHelper.get();
 
+    private final Map<IModFile, ModOrigin> discoveredOrigins = new HashMap<>();
     private final Map<String, ModContainerImpl> modMap = new HashMap<>();
     private final List<ModContainerImpl> mods = new ArrayList<>();
     private final Multimap<String, String> modAliases = HashMultimap.create();
@@ -226,6 +229,11 @@ public final class FabricLoaderImpl extends net.fabricmc.loader.FabricLoader {
         return entrypointStorage.getModInstances().get(modid);
     }
 
+    // FML can recreate a file's metadata during validation. Keep the origin with the file instead.
+    public void registerModOrigin(IModFile file, ModOrigin origin) {
+        discoveredOrigins.put(file, origin);
+    }
+
     public synchronized void addFmlMods(List<? extends IModInfo> fmlMods) {
         if (loadedFMLMods) {
             return;
@@ -238,7 +246,8 @@ public final class FabricLoaderImpl extends net.fabricmc.loader.FabricLoader {
                 continue;
             }
 
-            ModContainerImpl container = new ModContainerImpl(mod);
+            ModOrigin origin = discoveredOrigins.get(mod.getOwningFile().getFile());
+            ModContainerImpl container = new ModContainerImpl(mod, origin);
             if (modMap.putIfAbsent(id, container) != null) {
                 throw new IllegalStateException("Duplicate FML mod ID: " + id);
             }
@@ -252,6 +261,7 @@ public final class FabricLoaderImpl extends net.fabricmc.loader.FabricLoader {
             }
         }
 
+        discoveredOrigins.clear();
         loadedFMLMods = true;
     }
 

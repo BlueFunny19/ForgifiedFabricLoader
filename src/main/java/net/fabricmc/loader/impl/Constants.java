@@ -19,7 +19,6 @@ package net.fabricmc.loader.impl;
 public final class Constants {
     public static final String PROVIDES = "fabric:provides";
     public static final String METADATA = "fabric:metadata";
-    public static final String ORIGIN = "fabric:origin";
     public static final String ENTRYPOINTS = "fabric:entrypoints";
 
     private Constants() {
