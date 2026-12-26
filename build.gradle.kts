@@ -56,6 +56,9 @@ dependencies {
     shade(libs.sat4j)
 
     compileOnly(libs.fml)
+    // Use the compile-time constants from Fabric. NeoForge supplies Mixin at runtime.
+    compileOnly(libs.mixin)
+    testCompileOnly(libs.mixin)
     compileOnly(libs.annotations)
     testCompileOnly(libs.annotations)
     testImplementation(platform(libs.junit.bom))
@@ -83,6 +86,11 @@ val generateMappings by tasks.registering(JavaExec::class) {
 tasks {
     processResources {
         from(generateMappings)
+        val fabricVersion = libs.versions.fabric.get()
+        inputs.property("fabricVersion", fabricVersion)
+        filesMatching("net/fabricmc/loader/fabric_loader_version") {
+            expand("fabric_loader_version" to fabricVersion)
+        }
         exclude("META-INF/MANIFEST.MF")
     }
 

@@ -16,307 +16,346 @@
 
 package net.fabricmc.test;
 
-import java.util.function.Predicate;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import org.jetbrains.annotations.Nullable;
-
-import net.fabricmc.loader.api.Version;
 import net.fabricmc.loader.api.VersionParsingException;
 import net.fabricmc.loader.impl.util.version.SemanticVersionImpl;
 import net.fabricmc.loader.impl.util.version.VersionPredicateParser;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
-public class VersionParsingTests {
-	private static Exception tryParseSemantic(String s, boolean storeX) {
-		try {
-			new SemanticVersionImpl(s, storeX);
-			return null;
-		} catch (VersionParsingException e) {
-			return e;
-		}
-	}
+class VersionParsingTests {
 
-	private static void testTrue(@Nullable Exception b) {
-		if (b != null) {
-			throw new RuntimeException("Test failed!", b);
-		}
-	}
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "0.3.5",
+            "0.3.5-beta.2",
+            "0.3.5-alpha.6+build.120",
+            "0.3.5+build.3000",
+            "1.0.0-0.3.7",
+            "1.0.0-x.7.z.92",
+            "1.0.0+20130313144700",
+            "1.0.0-beta+exp.sha.5114f85"
+    })
+    void acceptsSemanticVersions(String input) throws VersionParsingException {
+        new SemanticVersionImpl(input, false);
+    }
 
-	private static void testFalse(@Nullable Exception b) {
-		if (b == null) {
-			throw new RuntimeException("Test failed!");
-		}
-	}
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "0.0.-1",
+            "0." + ((long) Integer.MAX_VALUE + 1) + ".0",
+            "0.-1.0",
+            "-1.0.0",
+            "",
+            "0.0.a",
+            "0.a.0",
+            "a.0.0",
+            "2.x",
+            "2.X",
+            "2.*"
+    })
+    void rejectsMalformedVersions(String input) {
+        assertThrows(VersionParsingException.class, () -> new SemanticVersionImpl(input, false));
+    }
 
-	private static void testTrue(boolean b) {
-		if (!b) {
-			throw new RuntimeException("Test failed!");
-		}
-	}
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "2.x",
+            "2.x.x",
+            "2.X",
+            "2.*"
+    })
+    void acceptsTrailingWildcards(String input) throws VersionParsingException {
+        new SemanticVersionImpl(input, true);
+    }
 
-	private static void testFalse(boolean b) {
-		if (b) {
-			throw new RuntimeException("Test failed!");
-		}
-	}
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "x",
+            "2.x.1",
+            "2.*.1",
+            "2.x-alpha.1",
+            "2.*-alpha.1",
+            "*-alpha.1"
+    })
+    void rejectsEmbeddedWildcards(String input) {
+        assertThrows(VersionParsingException.class, () -> new SemanticVersionImpl(input, true));
+    }
 
-	public static void main(String[] args) throws Exception {
-		// Test: Semantic version creation.
-		testTrue(tryParseSemantic("0.3.5", false));
-		testTrue(tryParseSemantic("0.3.5-beta.2", false));
-		testTrue(tryParseSemantic("0.3.5-alpha.6+build.120", false));
-		testTrue(tryParseSemantic("0.3.5+build.3000", false));
-		testFalse(tryParseSemantic("0.0.-1", false));
-		testFalse(tryParseSemantic("0." + ((long) Integer.MAX_VALUE + 1) + ".0", false));
-		testFalse(tryParseSemantic("0.-1.0", false));
-		testFalse(tryParseSemantic("-1.0.0", false));
-		testFalse(tryParseSemantic("", false));
-		testFalse(tryParseSemantic("0.0.a", false));
-		testFalse(tryParseSemantic("0.a.0", false));
-		testFalse(tryParseSemantic("a.0.0", false));
-		testFalse(tryParseSemantic("x", true));
-		testTrue(tryParseSemantic("2.x", true));
-		testTrue(tryParseSemantic("2.x.x", true));
-		testTrue(tryParseSemantic("2.X", true));
-		testTrue(tryParseSemantic("2.*", true));
-		testFalse(tryParseSemantic("2.x.1", true));
-		testFalse(tryParseSemantic("2.*.1", true));
-		testFalse(tryParseSemantic("2.x-alpha.1", true));
-		testFalse(tryParseSemantic("2.*-alpha.1", true));
-		testFalse(tryParseSemantic("*-alpha.1", true));
-		testFalse(tryParseSemantic("2.x", false));
-		testFalse(tryParseSemantic("2.X", false));
-		testFalse(tryParseSemantic("2.*", false));
+    @Test
+    void matchesPrereleasesBetweenInclusiveAndExclusiveBounds() throws VersionParsingException {
+        var predicate = VersionPredicateParser.parse(">=0.3.1-beta.2 <0.4.0");
 
-		// Test: Semantic version creation (spec).
-		testTrue(tryParseSemantic("1.0.0-0.3.7", false));
-		testTrue(tryParseSemantic("1.0.0-x.7.z.92", false));
-		testTrue(tryParseSemantic("1.0.0+20130313144700", false));
-		testTrue(tryParseSemantic("1.0.0-beta+exp.sha.5114f85", false));
+        assertTrue(predicate.test(new SemanticVersionImpl("0.3.1-beta.2", false)));
+        assertTrue(predicate.test(new SemanticVersionImpl("0.3.1-beta.2.1", false)));
+        assertTrue(predicate.test(new SemanticVersionImpl("0.3.1-beta.3", false)));
+        assertTrue(predicate.test(new SemanticVersionImpl("0.3.4+build.125", false)));
+        assertTrue(predicate.test(new SemanticVersionImpl("0.3.7", false)));
+        assertTrue(predicate.test(new SemanticVersionImpl("0.4.0-alpha.1", false)));
+        assertTrue(predicate.test(new SemanticVersionImpl("0.3.4-beta.7", false)));
+        assertTrue(predicate.test(new SemanticVersionImpl("0.3.1-beta.11", false)));
+        assertFalse(predicate.test(new SemanticVersionImpl("0.3.0", false)));
+        assertFalse(predicate.test(new SemanticVersionImpl("0.3.1-beta.1", false)));
+        assertFalse(predicate.test(new SemanticVersionImpl("0.4.0", false)));
+    }
 
-		// Test: comparator range with pre-releases.
-		{
-			Predicate<Version> predicate = VersionPredicateParser.parse(">=0.3.1-beta.2 <0.4.0");
-			testTrue(predicate.test(new SemanticVersionImpl("0.3.1-beta.2", false)));
-			testTrue(predicate.test(new SemanticVersionImpl("0.3.1-beta.2.1", false)));
-			testTrue(predicate.test(new SemanticVersionImpl("0.3.1-beta.3", false)));
-			testTrue(predicate.test(new SemanticVersionImpl("0.3.4+build.125", false)));
-			testTrue(predicate.test(new SemanticVersionImpl("0.3.7", false)));
-			testTrue(predicate.test(new SemanticVersionImpl("0.4.0-alpha.1", false)));
-			testTrue(predicate.test(new SemanticVersionImpl("0.3.4-beta.7", false)));
-			testTrue(predicate.test(new SemanticVersionImpl("0.3.1-beta.11", false)));
-			testFalse(predicate.test(new SemanticVersionImpl("0.3.0", false)));
-			testFalse(predicate.test(new SemanticVersionImpl("0.3.1-beta.1", false)));
-			testFalse(predicate.test(new SemanticVersionImpl("0.4.0", false)));
-		}
+    @Test
+    void excludesPrereleasesOfTheUpperBound() throws VersionParsingException {
+        var predicate = VersionPredicateParser.parse(">=0.3.1-beta.2 <0.4.0-");
 
-		{
-			Predicate<Version> predicate = VersionPredicateParser.parse(">=0.3.1-beta.2 <0.4.0-");
-			testTrue(predicate.test(new SemanticVersionImpl("0.3.1-beta.2", false)));
-			testTrue(predicate.test(new SemanticVersionImpl("0.3.1-beta.2.1", false)));
-			testTrue(predicate.test(new SemanticVersionImpl("0.3.1-beta.3", false)));
-			testTrue(predicate.test(new SemanticVersionImpl("0.3.4+build.125", false)));
-			testTrue(predicate.test(new SemanticVersionImpl("0.3.7", false)));
-			testTrue(predicate.test(new SemanticVersionImpl("0.3.4-beta.7", false)));
-			testTrue(predicate.test(new SemanticVersionImpl("0.3.1-beta.11", false)));
-			testFalse(predicate.test(new SemanticVersionImpl("0.3.0", false)));
-			testFalse(predicate.test(new SemanticVersionImpl("0.3.1-beta.1", false)));
-			testFalse(predicate.test(new SemanticVersionImpl("0.4.0-alpha.1", false)));
-			testFalse(predicate.test(new SemanticVersionImpl("0.4.0", false)));
-		}
+        assertTrue(predicate.test(new SemanticVersionImpl("0.3.1-beta.2", false)));
+        assertTrue(predicate.test(new SemanticVersionImpl("0.3.1-beta.2.1", false)));
+        assertTrue(predicate.test(new SemanticVersionImpl("0.3.1-beta.3", false)));
+        assertTrue(predicate.test(new SemanticVersionImpl("0.3.4+build.125", false)));
+        assertTrue(predicate.test(new SemanticVersionImpl("0.3.7", false)));
+        assertTrue(predicate.test(new SemanticVersionImpl("0.3.4-beta.7", false)));
+        assertTrue(predicate.test(new SemanticVersionImpl("0.3.1-beta.11", false)));
+        assertFalse(predicate.test(new SemanticVersionImpl("0.3.0", false)));
+        assertFalse(predicate.test(new SemanticVersionImpl("0.3.1-beta.1", false)));
+        assertFalse(predicate.test(new SemanticVersionImpl("0.4.0-alpha.1", false)));
+        assertFalse(predicate.test(new SemanticVersionImpl("0.4.0", false)));
+    }
 
-		{
-			Predicate<Version> predicate = VersionPredicateParser.parse(">=1.4-");
-			testTrue(predicate.test(new SemanticVersionImpl("1.4-beta.2", false)));
-			testTrue(predicate.test(new SemanticVersionImpl("1.4+build.125", false)));
-			testTrue(predicate.test(new SemanticVersionImpl("1.4", false)));
-			testTrue(predicate.test(new SemanticVersionImpl("1.4.2", false)));
-			testFalse(predicate.test(new SemanticVersionImpl("1.3", false)));
-			testFalse(predicate.test(new SemanticVersionImpl("1.3.5", false)));
-			testFalse(predicate.test(new SemanticVersionImpl("1.3-alpha.1", false)));
-		}
+    @Test
+    void includesPrereleasesAtTheMinimum() throws VersionParsingException {
+        var predicate = VersionPredicateParser.parse(">=1.4-");
 
-		{
-			Predicate<Version> predicate = VersionPredicateParser.parse("<1.4");
-			testTrue(predicate.test(new SemanticVersionImpl("1.3", false)));
-			testTrue(predicate.test(new SemanticVersionImpl("1.3.5", false)));
-			testTrue(predicate.test(new SemanticVersionImpl("1.3-alpha.1", false)));
-			testTrue(predicate.test(new SemanticVersionImpl("1.4-beta.2", false)));
-			testFalse(predicate.test(new SemanticVersionImpl("1.4+build.125", false)));
-			testFalse(predicate.test(new SemanticVersionImpl("1.4", false)));
-		}
+        assertTrue(predicate.test(new SemanticVersionImpl("1.4-beta.2", false)));
+        assertTrue(predicate.test(new SemanticVersionImpl("1.4+build.125", false)));
+        assertTrue(predicate.test(new SemanticVersionImpl("1.4", false)));
+        assertTrue(predicate.test(new SemanticVersionImpl("1.4.2", false)));
+        assertFalse(predicate.test(new SemanticVersionImpl("1.3", false)));
+        assertFalse(predicate.test(new SemanticVersionImpl("1.3.5", false)));
+        assertFalse(predicate.test(new SemanticVersionImpl("1.3-alpha.1", false)));
+    }
 
-		{
-			Predicate<Version> predicate = VersionPredicateParser.parse("<1.4-");
-			testTrue(predicate.test(new SemanticVersionImpl("1.3", false)));
-			testTrue(predicate.test(new SemanticVersionImpl("1.3.5", false)));
-			testTrue(predicate.test(new SemanticVersionImpl("1.3-alpha.1", false)));
-			testFalse(predicate.test(new SemanticVersionImpl("1.4-beta.2", false)));
-			testFalse(predicate.test(new SemanticVersionImpl("1.4+build.125", false)));
-			testFalse(predicate.test(new SemanticVersionImpl("1.4", false)));
-		}
+    @Test
+    void allowsPrereleasesBelowARelease() throws VersionParsingException {
+        var predicate = VersionPredicateParser.parse("<1.4");
 
-		// Test: pre-release parts
-		{
-			Predicate<Version> predicate = VersionPredicateParser.parse(">=0.3.1-beta.8.d.10");
-			testTrue(predicate.test(new SemanticVersionImpl("0.3.1-beta.9", false)));
-			testTrue(predicate.test(new SemanticVersionImpl("0.3.1-beta.11", false)));
-			testTrue(predicate.test(new SemanticVersionImpl("0.3.1-beta.8.e", false)));
-			testTrue(predicate.test(new SemanticVersionImpl("0.3.1-beta.8.d.10", false)));
-			testTrue(predicate.test(new SemanticVersionImpl("0.3.1-beta.9.d.5", false)));
-			testTrue(predicate.test(new SemanticVersionImpl("0.3.1-beta.final", false)));
-			testTrue(predicate.test(new SemanticVersionImpl("0.3.1-beta.-final-", false)));
-			testFalse(predicate.test(new SemanticVersionImpl("0.3.1-beta.7", false)));
-			testFalse(predicate.test(new SemanticVersionImpl("0.3.1-beta.8.d", false)));
-			testFalse(predicate.test(new SemanticVersionImpl("0.3.1-beta.8.a", false)));
-			testFalse(predicate.test(new SemanticVersionImpl("0.3.1-alpha.9", false)));
-			testFalse(predicate.test(new SemanticVersionImpl("0.3.1-beta.8.8", false)));
-		}
+        assertTrue(predicate.test(new SemanticVersionImpl("1.3", false)));
+        assertTrue(predicate.test(new SemanticVersionImpl("1.3.5", false)));
+        assertTrue(predicate.test(new SemanticVersionImpl("1.3-alpha.1", false)));
+        assertTrue(predicate.test(new SemanticVersionImpl("1.4-beta.2", false)));
+        assertFalse(predicate.test(new SemanticVersionImpl("1.4+build.125", false)));
+        assertFalse(predicate.test(new SemanticVersionImpl("1.4", false)));
+    }
 
-		// Test: x-range. "a.b.x" = ">=a.b.0- <a.(b+1).0-" (same major+minor, pre allowed)
-		{
-			Predicate<Version> predicate = VersionPredicateParser.parse("1.3.x");
-			testTrue(predicate.test(new SemanticVersionImpl("1.3.0", false)));
-			testTrue(predicate.test(new SemanticVersionImpl("1.3.0-alpha.1", false)));
-			testTrue(predicate.test(new SemanticVersionImpl("1.3.99", false)));
-			testFalse(predicate.test(new SemanticVersionImpl("1.4.0", false)));
-			testFalse(predicate.test(new SemanticVersionImpl("1.2.9", false)));
-			testFalse(predicate.test(new SemanticVersionImpl("1.2.9-rc.6", false)));
-			testFalse(predicate.test(new SemanticVersionImpl("1.4.0-alpha.1", false)));
-			testFalse(predicate.test(new SemanticVersionImpl("2.0.0", false)));
-		}
+    @Test
+    void excludesPrereleasesAtTheMaximum() throws VersionParsingException {
+        var predicate = VersionPredicateParser.parse("<1.4-");
 
-		// Test: smaller x-range. "a.x" = ">=a.0.0- <(a+1).0.0-" (same major, pre allowed)
-		{
-			Predicate<Version> predicate = VersionPredicateParser.parse("2.x");
-			testTrue(predicate.test(new SemanticVersionImpl("2.0.0", false)));
-			testTrue(predicate.test(new SemanticVersionImpl("2.0.0-alpha.1", false)));
-			testTrue(predicate.test(new SemanticVersionImpl("2.9.0-beta.2", false)));
-			testTrue(predicate.test(new SemanticVersionImpl("2.2.4", false)));
-			testFalse(predicate.test(new SemanticVersionImpl("1.99.99", false)));
-			testFalse(predicate.test(new SemanticVersionImpl("3.0.0", false)));
-			testFalse(predicate.test(new SemanticVersionImpl("3.0.0-alpha.1", false)));
-		}
+        assertTrue(predicate.test(new SemanticVersionImpl("1.3", false)));
+        assertTrue(predicate.test(new SemanticVersionImpl("1.3.5", false)));
+        assertTrue(predicate.test(new SemanticVersionImpl("1.3-alpha.1", false)));
+        assertFalse(predicate.test(new SemanticVersionImpl("1.4-beta.2", false)));
+        assertFalse(predicate.test(new SemanticVersionImpl("1.4+build.125", false)));
+        assertFalse(predicate.test(new SemanticVersionImpl("1.4", false)));
+    }
 
-		// Test: tilde-ranges. "~a" = ">=a <(a[0]).(a[1]+1).0-" (at least a, same major+minor)
-		{
-			Predicate<Version> predicate = VersionPredicateParser.parse("~1.2.3");
-			testTrue(predicate.test(new SemanticVersionImpl("1.2.3", false)));
-			testTrue(predicate.test(new SemanticVersionImpl("1.2.4", false)));
-			testTrue(predicate.test(new SemanticVersionImpl("1.2.4-alpha.1", false)));
-			testFalse(predicate.test(new SemanticVersionImpl("1.2.2", false)));
-			testFalse(predicate.test(new SemanticVersionImpl("1.2.3-rc.7", false)));
-			testFalse(predicate.test(new SemanticVersionImpl("1.3.0", false)));
-			testFalse(predicate.test(new SemanticVersionImpl("2.2.0", false)));
-		}
+    @Test
+    void comparesNumericPrereleaseParts() throws VersionParsingException {
+        var predicate = VersionPredicateParser.parse(">=0.3.1-beta.8.d.10");
 
-		{
-			Predicate<Version> predicate = VersionPredicateParser.parse("~1.2");
-			testTrue(predicate.test(new SemanticVersionImpl("1.2.0", false)));
-			testTrue(predicate.test(new SemanticVersionImpl("1.2.1-alpha.3", false)));
-			testTrue(predicate.test(new SemanticVersionImpl("1.2.6", false)));
-			testFalse(predicate.test(new SemanticVersionImpl("1.1.9", false)));
-			testFalse(predicate.test(new SemanticVersionImpl("1.3.0", false)));
-			testFalse(predicate.test(new SemanticVersionImpl("1.2.0-rc.2", false)));
-			testFalse(predicate.test(new SemanticVersionImpl("1.3.0-alpha.3", false)));
-		}
+        assertTrue(predicate.test(new SemanticVersionImpl("0.3.1-beta.9", false)));
+        assertTrue(predicate.test(new SemanticVersionImpl("0.3.1-beta.11", false)));
+        assertTrue(predicate.test(new SemanticVersionImpl("0.3.1-beta.8.e", false)));
+        assertTrue(predicate.test(new SemanticVersionImpl("0.3.1-beta.8.d.10", false)));
+        assertTrue(predicate.test(new SemanticVersionImpl("0.3.1-beta.9.d.5", false)));
+        assertTrue(predicate.test(new SemanticVersionImpl("0.3.1-beta.final", false)));
+        assertTrue(predicate.test(new SemanticVersionImpl("0.3.1-beta.-final-", false)));
+        assertFalse(predicate.test(new SemanticVersionImpl("0.3.1-beta.7", false)));
+        assertFalse(predicate.test(new SemanticVersionImpl("0.3.1-beta.8.d", false)));
+        assertFalse(predicate.test(new SemanticVersionImpl("0.3.1-beta.8.a", false)));
+        assertFalse(predicate.test(new SemanticVersionImpl("0.3.1-alpha.9", false)));
+        assertFalse(predicate.test(new SemanticVersionImpl("0.3.1-beta.8.8", false)));
+    }
 
-		{
-			Predicate<Version> predicate = VersionPredicateParser.parse("~1.2-");
-			testTrue(predicate.test(new SemanticVersionImpl("1.2.0", false)));
-			testTrue(predicate.test(new SemanticVersionImpl("1.2.1-alpha.3", false)));
-			testTrue(predicate.test(new SemanticVersionImpl("1.2.6", false)));
-			testTrue(predicate.test(new SemanticVersionImpl("1.2.0-rc.2", false)));
-			testFalse(predicate.test(new SemanticVersionImpl("1.1.9", false)));
-			testFalse(predicate.test(new SemanticVersionImpl("1.3.0", false)));
-			testFalse(predicate.test(new SemanticVersionImpl("1.3.0-alpha.3", false)));
-		}
+    @Test
+    void matchesPatchWildcard() throws VersionParsingException {
+        var predicate = VersionPredicateParser.parse("1.3.x");
 
-		{
-			Predicate<Version> predicate = VersionPredicateParser.parse("~1");
-			testTrue(predicate.test(new SemanticVersionImpl("1.0.0", false)));
-			testTrue(predicate.test(new SemanticVersionImpl("1.0.4", false)));
-			testFalse(predicate.test(new SemanticVersionImpl("0.9.9", false)));
-			testFalse(predicate.test(new SemanticVersionImpl("1.1.5", false)));
-			testFalse(predicate.test(new SemanticVersionImpl("3.0.5", false)));
-		}
+        assertTrue(predicate.test(new SemanticVersionImpl("1.3.0", false)));
+        assertTrue(predicate.test(new SemanticVersionImpl("1.3.0-alpha.1", false)));
+        assertTrue(predicate.test(new SemanticVersionImpl("1.3.99", false)));
+        assertFalse(predicate.test(new SemanticVersionImpl("1.4.0", false)));
+        assertFalse(predicate.test(new SemanticVersionImpl("1.2.9", false)));
+        assertFalse(predicate.test(new SemanticVersionImpl("1.2.9-rc.6", false)));
+        assertFalse(predicate.test(new SemanticVersionImpl("1.4.0-alpha.1", false)));
+        assertFalse(predicate.test(new SemanticVersionImpl("2.0.0", false)));
+    }
 
-		{
-			Predicate<Version> predicate = VersionPredicateParser.parse("~1.2.3-beta.2");
-			testTrue(predicate.test(new SemanticVersionImpl("1.2.3-beta.2", false)));
-			testTrue(predicate.test(new SemanticVersionImpl("1.2.3-beta.2.1", false)));
-			testTrue(predicate.test(new SemanticVersionImpl("1.2.3-beta.3", false)));
-			testTrue(predicate.test(new SemanticVersionImpl("1.2.3-beta.11", false)));
-			testTrue(predicate.test(new SemanticVersionImpl("1.2.3-rc.7", false)));
-			testTrue(predicate.test(new SemanticVersionImpl("1.2.3", false)));
-			testTrue(predicate.test(new SemanticVersionImpl("1.2.5", false)));
-			testTrue(predicate.test(new SemanticVersionImpl("1.2.4-alpha.4", false)));
-			testFalse(predicate.test(new SemanticVersionImpl("1.3.0", false)));
-			testFalse(predicate.test(new SemanticVersionImpl("1.2.2", false)));
-			testFalse(predicate.test(new SemanticVersionImpl("1.2.3-beta.1", false)));
-			testFalse(predicate.test(new SemanticVersionImpl("1.2.3-beta.1.9", false)));
-			testFalse(predicate.test(new SemanticVersionImpl("1.2.3-alpha.4", false)));
-		}
+    @Test
+    void matchesMinorWildcard() throws VersionParsingException {
+        var predicate = VersionPredicateParser.parse("2.x");
 
-		// Test: caret-range. "^a" = ">=a <(a[0]+1).0.0-" (at least a, same major)
-		{
-			Predicate<Version> predicate = VersionPredicateParser.parse("^1.2.3");
-			testTrue(predicate.test(new SemanticVersionImpl("1.2.3", false)));
-			testTrue(predicate.test(new SemanticVersionImpl("1.2.4", false)));
-			testTrue(predicate.test(new SemanticVersionImpl("1.3.0", false)));
-			testTrue(predicate.test(new SemanticVersionImpl("1.2.4-beta.2", false)));
-			testFalse(predicate.test(new SemanticVersionImpl("1.2.2", false)));
-			testFalse(predicate.test(new SemanticVersionImpl("1.2.3-beta.2", false)));
-			testFalse(predicate.test(new SemanticVersionImpl("2.0.0", false)));
-		}
+        assertTrue(predicate.test(new SemanticVersionImpl("2.0.0", false)));
+        assertTrue(predicate.test(new SemanticVersionImpl("2.0.0-alpha.1", false)));
+        assertTrue(predicate.test(new SemanticVersionImpl("2.9.0-beta.2", false)));
+        assertTrue(predicate.test(new SemanticVersionImpl("2.2.4", false)));
+        assertFalse(predicate.test(new SemanticVersionImpl("1.99.99", false)));
+        assertFalse(predicate.test(new SemanticVersionImpl("3.0.0", false)));
+        assertFalse(predicate.test(new SemanticVersionImpl("3.0.0-alpha.1", false)));
+    }
 
-		{
-			Predicate<Version> predicate = VersionPredicateParser.parse("^0.2.3");
-			testTrue(predicate.test(new SemanticVersionImpl("0.2.3", false)));
-			testTrue(predicate.test(new SemanticVersionImpl("0.2.4", false)));
-			testTrue(predicate.test(new SemanticVersionImpl("0.2.8-beta.2", false)));
-			testTrue(predicate.test(new SemanticVersionImpl("0.3.0", false)));
-			testFalse(predicate.test(new SemanticVersionImpl("0.2.0", false)));
-			testFalse(predicate.test(new SemanticVersionImpl("0.2.3-rc.8", false)));
-			testFalse(predicate.test(new SemanticVersionImpl("1.2.0", false)));
-		}
+    @Test
+    void matchesTildePatch() throws VersionParsingException {
+        var predicate = VersionPredicateParser.parse("~1.2.3");
 
-		{
-			Predicate<Version> predicate = VersionPredicateParser.parse("^1.2.3-beta.2");
-			testTrue(predicate.test(new SemanticVersionImpl("1.2.3-beta.2", false)));
-			testTrue(predicate.test(new SemanticVersionImpl("1.2.3-beta.3", false)));
-			testTrue(predicate.test(new SemanticVersionImpl("1.2.3-rc.7", false)));
-			testTrue(predicate.test(new SemanticVersionImpl("1.2.3", false)));
-			testTrue(predicate.test(new SemanticVersionImpl("1.2.5", false)));
-			testTrue(predicate.test(new SemanticVersionImpl("1.3.0", false)));
-			testTrue(predicate.test(new SemanticVersionImpl("1.2.4-alpha.4", false)));
-			testFalse(predicate.test(new SemanticVersionImpl("1.2.2", false)));
-			testFalse(predicate.test(new SemanticVersionImpl("2.0.0", false)));
-			testFalse(predicate.test(new SemanticVersionImpl("1.2.3-alpha.4", false)));
-		}
+        assertTrue(predicate.test(new SemanticVersionImpl("1.2.3", false)));
+        assertTrue(predicate.test(new SemanticVersionImpl("1.2.4", false)));
+        assertTrue(predicate.test(new SemanticVersionImpl("1.2.4-alpha.1", false)));
+        assertFalse(predicate.test(new SemanticVersionImpl("1.2.2", false)));
+        assertFalse(predicate.test(new SemanticVersionImpl("1.2.3-rc.7", false)));
+        assertFalse(predicate.test(new SemanticVersionImpl("1.3.0", false)));
+        assertFalse(predicate.test(new SemanticVersionImpl("2.2.0", false)));
+    }
 
-		{
-			Predicate<Version> predicate = VersionPredicateParser.parse("^1");
-			testTrue(predicate.test(new SemanticVersionImpl("1.0.0", false)));
-			testTrue(predicate.test(new SemanticVersionImpl("1.2.4", false)));
-			testTrue(predicate.test(new SemanticVersionImpl("1.99.99", false)));
-			testTrue(predicate.test(new SemanticVersionImpl("1.2.4-beta.2", false)));
-			testFalse(predicate.test(new SemanticVersionImpl("0.9.6", false)));
-			testFalse(predicate.test(new SemanticVersionImpl("1.0.0-rc.5", false)));
-			testFalse(predicate.test(new SemanticVersionImpl("2.0.0", false)));
-			testFalse(predicate.test(new SemanticVersionImpl("2.0.0-beta.2", false)));
-		}
+    @Test
+    void matchesTildeMinor() throws VersionParsingException {
+        var predicate = VersionPredicateParser.parse("~1.2");
 
-		{
-			Predicate<Version> predicate = VersionPredicateParser.parse("^1-");
-			testTrue(predicate.test(new SemanticVersionImpl("1.0.0", false)));
-			testTrue(predicate.test(new SemanticVersionImpl("1.0.0-rc.5", false)));
-			testTrue(predicate.test(new SemanticVersionImpl("1.2.4", false)));
-			testTrue(predicate.test(new SemanticVersionImpl("1.99.99", false)));
-			testTrue(predicate.test(new SemanticVersionImpl("1.2.4-beta.2", false)));
-			testFalse(predicate.test(new SemanticVersionImpl("0.9.0", false)));
-			testFalse(predicate.test(new SemanticVersionImpl("0.9.0-rc.5", false)));
-			testFalse(predicate.test(new SemanticVersionImpl("2.0.0", false)));
-			testFalse(predicate.test(new SemanticVersionImpl("2.0.0-beta.2", false)));
-		}
-	}
+        assertTrue(predicate.test(new SemanticVersionImpl("1.2.0", false)));
+        assertTrue(predicate.test(new SemanticVersionImpl("1.2.1-alpha.3", false)));
+        assertTrue(predicate.test(new SemanticVersionImpl("1.2.6", false)));
+        assertFalse(predicate.test(new SemanticVersionImpl("1.1.9", false)));
+        assertFalse(predicate.test(new SemanticVersionImpl("1.3.0", false)));
+        assertFalse(predicate.test(new SemanticVersionImpl("1.2.0-rc.2", false)));
+        assertFalse(predicate.test(new SemanticVersionImpl("1.3.0-alpha.3", false)));
+    }
+
+    @Test
+    void matchesTildeMinorIncludingPrereleases() throws VersionParsingException {
+        var predicate = VersionPredicateParser.parse("~1.2-");
+
+        assertTrue(predicate.test(new SemanticVersionImpl("1.2.0", false)));
+        assertTrue(predicate.test(new SemanticVersionImpl("1.2.1-alpha.3", false)));
+        assertTrue(predicate.test(new SemanticVersionImpl("1.2.6", false)));
+        assertTrue(predicate.test(new SemanticVersionImpl("1.2.0-rc.2", false)));
+        assertFalse(predicate.test(new SemanticVersionImpl("1.1.9", false)));
+        assertFalse(predicate.test(new SemanticVersionImpl("1.3.0", false)));
+        assertFalse(predicate.test(new SemanticVersionImpl("1.3.0-alpha.3", false)));
+    }
+
+    @Test
+    void matchesTildeMajor() throws VersionParsingException {
+        var predicate = VersionPredicateParser.parse("~1");
+
+        assertTrue(predicate.test(new SemanticVersionImpl("1.0.0", false)));
+        assertTrue(predicate.test(new SemanticVersionImpl("1.0.4", false)));
+        assertFalse(predicate.test(new SemanticVersionImpl("0.9.9", false)));
+        assertFalse(predicate.test(new SemanticVersionImpl("1.1.5", false)));
+        assertFalse(predicate.test(new SemanticVersionImpl("3.0.5", false)));
+    }
+
+    @Test
+    void matchesTildePrerelease() throws VersionParsingException {
+        var predicate = VersionPredicateParser.parse("~1.2.3-beta.2");
+
+        assertTrue(predicate.test(new SemanticVersionImpl("1.2.3-beta.2", false)));
+        assertTrue(predicate.test(new SemanticVersionImpl("1.2.3-beta.2.1", false)));
+        assertTrue(predicate.test(new SemanticVersionImpl("1.2.3-beta.3", false)));
+        assertTrue(predicate.test(new SemanticVersionImpl("1.2.3-beta.11", false)));
+        assertTrue(predicate.test(new SemanticVersionImpl("1.2.3-rc.7", false)));
+        assertTrue(predicate.test(new SemanticVersionImpl("1.2.3", false)));
+        assertTrue(predicate.test(new SemanticVersionImpl("1.2.5", false)));
+        assertTrue(predicate.test(new SemanticVersionImpl("1.2.4-alpha.4", false)));
+        assertFalse(predicate.test(new SemanticVersionImpl("1.3.0", false)));
+        assertFalse(predicate.test(new SemanticVersionImpl("1.2.2", false)));
+        assertFalse(predicate.test(new SemanticVersionImpl("1.2.3-beta.1", false)));
+        assertFalse(predicate.test(new SemanticVersionImpl("1.2.3-beta.1.9", false)));
+        assertFalse(predicate.test(new SemanticVersionImpl("1.2.3-alpha.4", false)));
+    }
+
+    @Test
+    void matchesCaretPatch() throws VersionParsingException {
+        var predicate = VersionPredicateParser.parse("^1.2.3");
+
+        assertTrue(predicate.test(new SemanticVersionImpl("1.2.3", false)));
+        assertTrue(predicate.test(new SemanticVersionImpl("1.2.4", false)));
+        assertTrue(predicate.test(new SemanticVersionImpl("1.3.0", false)));
+        assertTrue(predicate.test(new SemanticVersionImpl("1.2.4-beta.2", false)));
+        assertFalse(predicate.test(new SemanticVersionImpl("1.2.2", false)));
+        assertFalse(predicate.test(new SemanticVersionImpl("1.2.3-beta.2", false)));
+        assertFalse(predicate.test(new SemanticVersionImpl("2.0.0", false)));
+    }
+
+    @Test
+    void matchesCaretBeforeFirstMajor() throws VersionParsingException {
+        var predicate = VersionPredicateParser.parse("^0.2.3");
+
+        assertTrue(predicate.test(new SemanticVersionImpl("0.2.3", false)));
+        assertTrue(predicate.test(new SemanticVersionImpl("0.2.4", false)));
+        assertTrue(predicate.test(new SemanticVersionImpl("0.2.8-beta.2", false)));
+        assertTrue(predicate.test(new SemanticVersionImpl("0.3.0", false)));
+        assertFalse(predicate.test(new SemanticVersionImpl("0.2.0", false)));
+        assertFalse(predicate.test(new SemanticVersionImpl("0.2.3-rc.8", false)));
+        assertFalse(predicate.test(new SemanticVersionImpl("1.2.0", false)));
+    }
+
+    @Test
+    void matchesCaretPrerelease() throws VersionParsingException {
+        var predicate = VersionPredicateParser.parse("^1.2.3-beta.2");
+
+        assertTrue(predicate.test(new SemanticVersionImpl("1.2.3-beta.2", false)));
+        assertTrue(predicate.test(new SemanticVersionImpl("1.2.3-beta.3", false)));
+        assertTrue(predicate.test(new SemanticVersionImpl("1.2.3-rc.7", false)));
+        assertTrue(predicate.test(new SemanticVersionImpl("1.2.3", false)));
+        assertTrue(predicate.test(new SemanticVersionImpl("1.2.5", false)));
+        assertTrue(predicate.test(new SemanticVersionImpl("1.3.0", false)));
+        assertTrue(predicate.test(new SemanticVersionImpl("1.2.4-alpha.4", false)));
+        assertFalse(predicate.test(new SemanticVersionImpl("1.2.2", false)));
+        assertFalse(predicate.test(new SemanticVersionImpl("2.0.0", false)));
+        assertFalse(predicate.test(new SemanticVersionImpl("1.2.3-alpha.4", false)));
+    }
+
+    @Test
+    void matchesCaretMajor() throws VersionParsingException {
+        var predicate = VersionPredicateParser.parse("^1");
+
+        assertTrue(predicate.test(new SemanticVersionImpl("1.0.0", false)));
+        assertTrue(predicate.test(new SemanticVersionImpl("1.2.4", false)));
+        assertTrue(predicate.test(new SemanticVersionImpl("1.99.99", false)));
+        assertTrue(predicate.test(new SemanticVersionImpl("1.2.4-beta.2", false)));
+        assertFalse(predicate.test(new SemanticVersionImpl("0.9.6", false)));
+        assertFalse(predicate.test(new SemanticVersionImpl("1.0.0-rc.5", false)));
+        assertFalse(predicate.test(new SemanticVersionImpl("2.0.0", false)));
+        assertFalse(predicate.test(new SemanticVersionImpl("2.0.0-beta.2", false)));
+    }
+
+    @Test
+    void matchesCaretMajorIncludingPrereleases() throws VersionParsingException {
+        var predicate = VersionPredicateParser.parse("^1-");
+
+        assertTrue(predicate.test(new SemanticVersionImpl("1.0.0", false)));
+        assertTrue(predicate.test(new SemanticVersionImpl("1.0.0-rc.5", false)));
+        assertTrue(predicate.test(new SemanticVersionImpl("1.2.4", false)));
+        assertTrue(predicate.test(new SemanticVersionImpl("1.99.99", false)));
+        assertTrue(predicate.test(new SemanticVersionImpl("1.2.4-beta.2", false)));
+        assertFalse(predicate.test(new SemanticVersionImpl("0.9.0", false)));
+        assertFalse(predicate.test(new SemanticVersionImpl("0.9.0-rc.5", false)));
+        assertFalse(predicate.test(new SemanticVersionImpl("2.0.0", false)));
+        assertFalse(predicate.test(new SemanticVersionImpl("2.0.0-beta.2", false)));
+    }
+
+    @Test
+    void matchesFourthComponentWildcard() throws VersionParsingException {
+        var predicate = VersionPredicateParser.parse("1.2.3.x");
+
+        assertFalse(predicate.test(new SemanticVersionImpl("1.2.2", false)));
+        assertTrue(predicate.test(new SemanticVersionImpl("1.2.3", false)));
+        assertTrue(predicate.test(new SemanticVersionImpl("1.2.3-", false)));
+        assertTrue(predicate.test(new SemanticVersionImpl("1.2.3.4", false)));
+        assertTrue(predicate.test(new SemanticVersionImpl("1.2.3.4.5", false)));
+        assertFalse(predicate.test(new SemanticVersionImpl("1.2.4", false)));
+        assertFalse(predicate.test(new SemanticVersionImpl("1.2.4-", false)));
+        assertFalse(predicate.test(new SemanticVersionImpl("1.2", false)));
+        assertFalse(predicate.test(new SemanticVersionImpl("1.3", false)));
+        assertFalse(predicate.test(new SemanticVersionImpl("1", false)));
+        assertFalse(predicate.test(new SemanticVersionImpl("2", false)));
+    }
 }

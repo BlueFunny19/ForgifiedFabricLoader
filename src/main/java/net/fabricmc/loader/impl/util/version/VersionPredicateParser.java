@@ -33,238 +33,261 @@ import net.fabricmc.loader.api.metadata.version.VersionPredicate;
 import net.fabricmc.loader.api.metadata.version.VersionPredicate.PredicateTerm;
 
 public final class VersionPredicateParser {
-	private static final VersionComparisonOperator[] OPERATORS = VersionComparisonOperator.values();
+    private static final VersionComparisonOperator[] OPERATORS = VersionComparisonOperator.values();
 
-	public static VersionPredicate parse(String predicate) throws VersionParsingException {
-		List<SingleVersionPredicate> predicateList = new ArrayList<>();
+    public static VersionPredicate any() {
+        return AnyVersionPredicate.INSTANCE;
+    }
 
-		for (String s : predicate.split(" ")) {
-			s = s.trim();
+    public static VersionPredicate parse(String predicate) throws VersionParsingException {
+        if (predicate.isEmpty() || predicate.equals("*")) {
+            return any();
+        }
 
-			if (s.isEmpty() || s.equals("*")) {
-				continue;
-			}
+        List<SingleVersionPredicate> predicateList = new ArrayList<>();
 
-			VersionComparisonOperator operator = VersionComparisonOperator.EQUAL;
+        for (String s : predicate.split(" ")) {
+            s = s.trim();
 
-			for (VersionComparisonOperator op : OPERATORS) {
-				if (s.startsWith(op.getSerialized())) {
-					operator = op;
-					s = s.substring(op.getSerialized().length());
-					break;
-				}
-			}
+            if (s.isEmpty() || s.equals("*")) {
+                continue;
+            }
 
-			Version version = VersionParser.parse(s, true);
+            VersionComparisonOperator operator = VersionComparisonOperator.EQUAL;
 
-			if (version instanceof SemanticVersion) {
-				SemanticVersion semVer = (SemanticVersion) version;
+            for (VersionComparisonOperator op : OPERATORS) {
+                if (s.startsWith(op.getSerialized())) {
+                    operator = op;
+                    s = s.substring(op.getSerialized().length());
+                    break;
+                }
+            }
 
-				if (semVer.hasWildcard()) { // .x version -> replace with conventional version by replacing the operator
-					if (operator != VersionComparisonOperator.EQUAL) {
-						throw new VersionParsingException("Invalid predicate: "+predicate+", version ranges with wildcards (.X) require using the equality operator or no operator at all!");
-					}
+            Version version = VersionParser.parse(s, true);
 
-					assert !semVer.getPrereleaseKey().isPresent();
+            if (version instanceof SemanticVersion semantic && semantic.hasWildcard()) {
+                if (operator != VersionComparisonOperator.EQUAL) {
+                    throw new VersionParsingException("Invalid predicate: " + predicate
+                            + ", version ranges with wildcards (.X) require using the equality operator or no operator at all!");
+                }
 
-					int compCount = semVer.getVersionComponentCount();
-					assert compCount == 2 || compCount == 3;
+                addWildcardBounds(predicateList, semantic);
+                continue;
+            }
 
-					operator = compCount == 2 ? VersionComparisonOperator.SAME_TO_NEXT_MAJOR : VersionComparisonOperator.SAME_TO_NEXT_MINOR;
+            if (!(version instanceof SemanticVersion)) {
+                if (!operator.isMinInclusive() && !operator.isMaxInclusive()) {
+                    throw new VersionParsingException("Invalid predicate: " + predicate
+                            + ", version ranges need to be semantic version compatible to use operators that exclude the bound!");
+                }
+                operator = VersionComparisonOperator.EQUAL;
+            }
 
-					int[] newComponents = new int[semVer.getVersionComponentCount() - 1];
+            predicateList.add(new SingleVersionPredicate(operator, version));
+        }
 
-					for (int i = 0; i < semVer.getVersionComponentCount() - 1; i++) {
-						newComponents[i] = semVer.getVersionComponent(i);
-					}
+        if (predicateList.isEmpty()) {
+            return AnyVersionPredicate.INSTANCE;
+        } else if (predicateList.size() == 1) {
+            return predicateList.get(0);
+        } else {
+            return new MultiVersionPredicate(predicateList);
+        }
+    }
 
-					version = new SemanticVersionImpl(newComponents, "", semVer.getBuildKey().orElse(null));
-				}
-			} else if (!operator.isMinInclusive() && !operator.isMaxInclusive()) { // non-semver without inclusive bound
-				throw new VersionParsingException("Invalid predicate: "+predicate+", version ranges need to be semantic version compatible to use operators that exclude the bound!");
-			} else { // non-semver with inclusive bound
-				operator = VersionComparisonOperator.EQUAL;
-			}
+    private static void addWildcardBounds(List<SingleVersionPredicate> predicates, SemanticVersion version) {
+        int[] prefix = new int[version.getVersionComponentCount() - 1];
+        for (int i = 0; i < prefix.length; i++) {
+            prefix[i] = version.getVersionComponent(i);
+        }
 
-			predicateList.add(new SingleVersionPredicate(operator, version));
-		}
+        var lower = new SemanticVersionImpl(prefix, "", version.getBuildKey().orElse(null));
+        if (prefix.length == 1) {
+            predicates.add(new SingleVersionPredicate(VersionComparisonOperator.SAME_TO_NEXT_MAJOR, lower));
+        } else if (prefix.length == 2) {
+            predicates.add(new SingleVersionPredicate(VersionComparisonOperator.SAME_TO_NEXT_MINOR, lower));
+        } else {
+            // A fourth or later wildcard needs both bounds, e.g. 1.2.3.x is >=1.2.3- and <1.2.4-.
+            int[] next = prefix.clone();
+            next[next.length - 1]++;
+            var upper = new SemanticVersionImpl(next, "", null);
 
-		if (predicateList.isEmpty()) {
-			return AnyVersionPredicate.INSTANCE;
-		} else if (predicateList.size() == 1) {
-			return predicateList.get(0);
-		} else {
-			return new MultiVersionPredicate(predicateList);
-		}
-	}
+            predicates.add(new SingleVersionPredicate(VersionComparisonOperator.GREATER_EQUAL, lower));
+            predicates.add(new SingleVersionPredicate(VersionComparisonOperator.LESS, upper));
+        }
+    }
 
-	public static Set<VersionPredicate> parse(Collection<String> predicates) throws VersionParsingException {
-		Set<VersionPredicate> ret = new HashSet<>(predicates.size());
+    public static Set<VersionPredicate> parse(Collection<String> predicates) throws VersionParsingException {
+        Set<VersionPredicate> ret = new HashSet<>(predicates.size());
 
-		for (String version : predicates) {
-			ret.add(parse(version));
-		}
+        for (String version : predicates) {
+            ret.add(parse(version));
+        }
 
-		return ret;
-	}
+        return ret;
+    }
 
-	public static VersionPredicate getAny() {
-		return AnyVersionPredicate.INSTANCE;
-	}
+    public static VersionPredicate getAny() {
+        return any();
+    }
 
-	static class AnyVersionPredicate implements VersionPredicate {
-		static final VersionPredicate INSTANCE = new AnyVersionPredicate();
+    static class AnyVersionPredicate implements VersionPredicate {
+        static final VersionPredicate INSTANCE = new AnyVersionPredicate();
 
-		private AnyVersionPredicate() { }
+        private AnyVersionPredicate() {
+        }
 
-		@Override
-		public boolean test(Version t) {
-			return true;
-		}
+        @Override
+        public boolean test(Version t) {
+            return true;
+        }
 
-		@Override
-		public List<? extends PredicateTerm> getTerms() {
-			return Collections.emptyList();
-		}
+        @Override
+        public List<? extends PredicateTerm> getTerms() {
+            return Collections.emptyList();
+        }
 
-		@Override
-		public VersionInterval getInterval() {
-			return VersionIntervalImpl.INFINITE;
-		}
+        @Override
+        public VersionInterval getInterval() {
+            return VersionIntervalImpl.INFINITE;
+        }
 
-		@Override
-		public String toString() {
-			return "*";
-		}
-	}
+        @Override
+        public String toString() {
+            return "*";
+        }
+    }
 
-	static class SingleVersionPredicate implements VersionPredicate, PredicateTerm {
-		private final VersionComparisonOperator operator;
-		private final Version refVersion;
+    static class SingleVersionPredicate implements VersionPredicate, PredicateTerm {
+        private final VersionComparisonOperator operator;
+        private final Version refVersion;
 
-		SingleVersionPredicate(VersionComparisonOperator operator, Version refVersion) {
-			this.operator = operator;
-			this.refVersion = refVersion;
-		}
+        SingleVersionPredicate(VersionComparisonOperator operator, Version refVersion) {
+            this.operator = operator;
+            this.refVersion = refVersion;
+        }
 
-		@Override
-		public boolean test(Version version) {
-			Objects.requireNonNull(version, "null version");
+        @Override
+        public boolean test(Version version) {
+            Objects.requireNonNull(version, "null version");
 
-			return operator.test(version, refVersion);
-		}
+            return operator.test(version, refVersion);
+        }
 
-		@Override
-		public List<PredicateTerm> getTerms() {
-			return Collections.singletonList(this);
-		}
+        @Override
+        public List<PredicateTerm> getTerms() {
+            return Collections.singletonList(this);
+        }
 
-		@Override
-		public VersionInterval getInterval() {
-			if (refVersion instanceof SemanticVersion) {
-				SemanticVersion version = (SemanticVersion) refVersion;
+        @Override
+        public VersionInterval getInterval() {
+            if (refVersion instanceof SemanticVersion) {
+                SemanticVersion version = (SemanticVersion) refVersion;
 
-				return new VersionIntervalImpl(operator.minVersion(version), operator.isMinInclusive(),
-						operator.maxVersion(version), operator.isMaxInclusive());
-			} else {
-				return new VersionIntervalImpl(refVersion, true, refVersion, true);
-			}
-		}
+                return new VersionIntervalImpl(operator.minVersion(version), operator.isMinInclusive(),
+                        operator.maxVersion(version), operator.isMaxInclusive());
+            } else {
+                return new VersionIntervalImpl(refVersion, true, refVersion, true);
+            }
+        }
 
-		@Override
-		public VersionComparisonOperator getOperator() {
-			return operator;
-		}
+        @Override
+        public VersionComparisonOperator getOperator() {
+            return operator;
+        }
 
-		@Override
-		public Version getReferenceVersion() {
-			return refVersion;
-		}
+        @Override
+        public Version getReferenceVersion() {
+            return refVersion;
+        }
 
-		@Override
-		public boolean equals(Object obj) {
-			if (obj instanceof SingleVersionPredicate) {
-				SingleVersionPredicate o = (SingleVersionPredicate) obj;
+        @Override
+        public boolean equals(Object obj) {
+            if (obj instanceof SingleVersionPredicate) {
+                SingleVersionPredicate o = (SingleVersionPredicate) obj;
 
-				return operator == o.operator && refVersion.equals(o.refVersion);
-			} else {
-				return false;
-			}
-		}
+                return operator == o.operator && refVersion.equals(o.refVersion);
+            } else {
+                return false;
+            }
+        }
 
-		@Override
-		public int hashCode() {
-			return operator.ordinal() * 31 + refVersion.hashCode();
-		}
+        @Override
+        public int hashCode() {
+            return operator.ordinal() * 31 + refVersion.hashCode();
+        }
 
-		@Override
-		public String toString() {
-			return operator.getSerialized().concat(refVersion.toString());
-		}
-	}
+        @Override
+        public String toString() {
+            return operator.getSerialized().concat(refVersion.toString());
+        }
+    }
 
-	static class MultiVersionPredicate implements VersionPredicate {
-		private final List<SingleVersionPredicate> predicates;
+    static class MultiVersionPredicate implements VersionPredicate {
+        private final List<SingleVersionPredicate> predicates;
 
-		MultiVersionPredicate(List<SingleVersionPredicate> predicates) {
-			this.predicates = predicates;
-		}
+        MultiVersionPredicate(List<SingleVersionPredicate> predicates) {
+            this.predicates = predicates;
+        }
 
-		@Override
-		public boolean test(Version version) {
-			Objects.requireNonNull(version, "null version");
+        @Override
+        public boolean test(Version version) {
+            Objects.requireNonNull(version, "null version");
 
-			for (SingleVersionPredicate predicate : predicates) {
-				if (!predicate.test(version)) return false;
-			}
+            for (SingleVersionPredicate predicate : predicates) {
+                if (!predicate.test(version))
+                    return false;
+            }
 
-			return true;
-		}
+            return true;
+        }
 
-		@Override
-		public List<? extends PredicateTerm> getTerms() {
-			return predicates;
-		}
+        @Override
+        public List<? extends PredicateTerm> getTerms() {
+            return predicates;
+        }
 
-		@Override
-		public VersionInterval getInterval() {
-			if (predicates.isEmpty()) return AnyVersionPredicate.INSTANCE.getInterval();
+        @Override
+        public VersionInterval getInterval() {
+            if (predicates.isEmpty())
+                return AnyVersionPredicate.INSTANCE.getInterval();
 
-			VersionInterval ret = predicates.get(0).getInterval();
+            VersionInterval ret = predicates.get(0).getInterval();
 
-			for (int i = 1; i < predicates.size(); i++) {
-				ret = VersionIntervalImpl.and(ret, predicates.get(i).getInterval());
-			}
+            for (int i = 1; i < predicates.size(); i++) {
+                ret = VersionIntervalImpl.and(ret, predicates.get(i).getInterval());
+            }
 
-			return ret;
-		}
+            return ret;
+        }
 
-		@Override
-		public boolean equals(Object obj) {
-			if (obj instanceof MultiVersionPredicate) {
-				MultiVersionPredicate o = (MultiVersionPredicate) obj;
+        @Override
+        public boolean equals(Object obj) {
+            if (obj instanceof MultiVersionPredicate) {
+                MultiVersionPredicate o = (MultiVersionPredicate) obj;
 
-				return predicates.equals(o.predicates);
-			} else {
-				return false;
-			}
-		}
+                return predicates.equals(o.predicates);
+            } else {
+                return false;
+            }
+        }
 
-		@Override
-		public int hashCode() {
-			return predicates.hashCode();
-		}
+        @Override
+        public int hashCode() {
+            return predicates.hashCode();
+        }
 
-		@Override
-		public String toString() {
-			StringBuilder ret = new StringBuilder();
+        @Override
+        public String toString() {
+            StringBuilder ret = new StringBuilder();
 
-			for (SingleVersionPredicate predicate : predicates) {
-				if (ret.length() > 0) ret.append(' ');
-				ret.append(predicate.toString());
-			}
+            for (SingleVersionPredicate predicate : predicates) {
+                if (ret.length() > 0)
+                    ret.append(' ');
+                ret.append(predicate.toString());
+            }
 
-			return ret.toString();
-		}
-	}
+            return ret.toString();
+        }
+    }
 }
