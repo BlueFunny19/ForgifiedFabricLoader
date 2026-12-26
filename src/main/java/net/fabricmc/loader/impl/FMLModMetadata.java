@@ -77,20 +77,21 @@ public class FMLModMetadata implements ModMetadata {
 
     @Override
     public Collection<String> getProvides() {
-        Set<String> aliases = getDeclaredAliases(this.modInfo);
-        if (aliases.isEmpty() && getId().contains("_")) {
-            aliases.add(getId().replace('_', '-'));
-        }
-
+        Set<String> aliases = getProviderAliases(this.modInfo);
         aliases.addAll(FabricLoaderImpl.INSTANCE.getModAliases(getId()));
         return aliases;
     }
 
-    public static Set<String> getDeclaredAliases(IModInfo modInfo) {
+    public static Set<String> getProviderAliases(IModInfo modInfo) {
         Set<String> aliases = new LinkedHashSet<>();
         // Existing 1.21.1 providers, including Forgified Fabric API, use the old [[mods]] key.
         modInfo.getConfig().getConfigElement("provides").ifPresent(value -> addAliases(aliases, value));
         addAliases(aliases, modInfo.getModProperties().get(Constants.PROVIDES));
+
+        String id = modInfo.getModId();
+        if (aliases.isEmpty() && id.contains("_")) {
+            aliases.add(id.replace('_', '-'));
+        }
         return aliases;
     }
 
