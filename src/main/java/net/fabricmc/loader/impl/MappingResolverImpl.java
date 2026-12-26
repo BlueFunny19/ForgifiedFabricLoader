@@ -16,22 +16,21 @@
 
 package net.fabricmc.loader.impl;
 
-import net.fabricmc.loader.api.MappingResolver;
-import net.fabricmc.loader.impl.util.LoaderUtil;
-import net.minecraftforge.srgutils.IMappingFile;
-import net.minecraftforge.srgutils.INamedMappingFile;
-import net.neoforged.fml.loading.FMLEnvironment;
-
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
-import java.net.URL;
 import java.util.Collection;
 import java.util.Optional;
 
+import net.fabricmc.loader.api.MappingResolver;
+import net.fabricmc.loader.impl.util.LoaderUtil;
+
+import net.neoforged.srgutils.IMappingFile;
+import net.neoforged.srgutils.INamedMappingFile;
+
 public class MappingResolverImpl implements MappingResolver {
     /**
-     * We ship this file in our jar, by default it contains OFFICIAL -> SRG -> INTERMEDIARY mappings
+     * The same official names link Fabric's intermediary names and NeoForge's Mojang names.
      */
     private static final String MAPPINGS_RESOURCE = "/mappings.tsrg";
     private static final String FML_NAMESPACE = LoaderUtil.RUNTIME_MAPPING;
@@ -39,11 +38,10 @@ public class MappingResolverImpl implements MappingResolver {
     private final INamedMappingFile mappings;
 
     public MappingResolverImpl() {
-        URL path = getClass().getResource(MAPPINGS_RESOURCE);
-        if (path == null && !FMLEnvironment.production)
-            throw new RuntimeException("Missing mappings file");
-
-        try (InputStream is = path.openStream()) {
+        try (InputStream is = MappingResolverImpl.class.getResourceAsStream(MAPPINGS_RESOURCE)) {
+            if (is == null) {
+                throw new IllegalStateException("Missing loader resource " + MAPPINGS_RESOURCE);
+            }
             this.mappings = INamedMappingFile.load(is);
         } catch (IOException e) {
             throw new UncheckedIOException(e);

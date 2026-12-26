@@ -1,0 +1,29 @@
+[versions]
+minecraft = "1.21.1"
+loader = "2.5.70-bf.1"
+fabric = "0.19.3"
+fml = "4.0.45"
+clientMappings = "2244b6f072256667bcd9a73df124d6c58de77992"
+serverMappings = "03f8985492bda0afc0898465341eb0acef35f570"
+yarn = "1.21.1+build.3"
+mapping-io = "0.7.1"
+srgutils = "1.0.10"
+sat4j = "2.3.6"
+annotations = "24.0.1"
+junit = "5.12.2"
+
+[libraries]
+fml = { module = "net.neoforged.fancymodloader:loader", version.ref = "fml" }
+yarn = { module = "net.fabricmc:yarn", version.ref = "yarn" }
+mapping-io = { module = "net.fabricmc:mapping-io", version.ref = "mapping-io" }
+srgutils = { module = "net.neoforged:srgutils", version.ref = "srgutils" }
+sat4j = { module = "org.ow2.sat4j:org.ow2.sat4j.pb", version.ref = "sat4j" }
+annotations = { module = "org.jetbrains:annotations", version.ref = "annotations" }
+junit-bom = { module = "org.junit:junit-bom", version.ref = "junit" }
+junit-jupiter = { module = "org.junit.jupiter:junit-jupiter" }
+junit-launcher = { module = "org.junit.platform:junit-platform-launcher" }
+
+[plugins]
+licenser = { id = "net.neoforged.licenser", version = "0.7.5" }
+shadow = { id = "com.gradleup.shadow", version = "9.3.1" }
+spotless = { id = "com.diffplug.spotless", version = "8.1.0" }

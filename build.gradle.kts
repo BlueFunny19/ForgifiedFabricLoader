@@ -1,47 +1,125 @@
-import net.fabricmc.loom.api.mappings.layered.MappingsNamespace
-import net.fabricmc.loom.configuration.providers.mappings.mojmap.MojangMappingLayer
-import net.fabricmc.loom.configuration.providers.mappings.mojmap.MojangMappingsSpec
-import net.fabricmc.loom.configuration.providers.minecraft.MinecraftMetadataProvider
-import net.fabricmc.loom.util.download.Download
-import net.fabricmc.loom.util.download.DownloadBuilder
-import net.fabricmc.loom.util.srg.Tsrg2Writer
-import net.fabricmc.mappingio.MappingReader
-import net.fabricmc.mappingio.MappingWriter
-import net.fabricmc.mappingio.adapter.*
-import net.fabricmc.mappingio.format.MappingFormat
-import net.fabricmc.mappingio.tree.MemoryMappingTree
-import java.nio.file.FileSystems
-import java.nio.file.StandardOpenOption
-import java.util.function.Function
-import kotlin.io.path.writeText
-
 plugins {
-    java
+    `java-library`
     `maven-publish`
-    id("org.cadixdev.licenser") version "0.6.1"
-    id("net.neoforged.gradleutils") version "5.1.0"
-    id("com.github.johnrengelman.shadow") version "8.1.1"
-    // Used for mapping tools only, provides TSRG writer on top of mappings-io
-    id("dev.architectury.loom") version "1.7-SNAPSHOT"
+    alias(libs.plugins.licenser)
+    alias(libs.plugins.shadow)
+    alias(libs.plugins.spotless)
 }
-
-val versionMc: String by rootProject
-val versionForge: String by rootProject
-val versionLoaderUpstream: String by rootProject
-val versionYarn: String by project
 
 group = "org.sinytra"
-version = "0.0.0-SNAPSHOT"
+version = "${libs.versions.loader.get()}+${libs.versions.fabric.get()}+${libs.versions.minecraft.get()}"
 
-gradleutils.version {
-    branches {
-        suffixBranch()
-        suffixExemptedBranch(versionMc)
-        suffixExemptedBranch("1.21.x")
+java {
+    toolchain.languageVersion.set(JavaLanguageVersion.of(21))
+    withSourcesJar()
+}
+
+sourceSets.main {
+    java.srcDir("src/main/legacyJava")
+}
+
+val mapping by sourceSets.creating
+val clientMappings by configurations.creating
+val serverMappings by configurations.creating
+val yarnMappings by configurations.creating
+val shade by configurations.creating
+
+repositories {
+    mavenCentral()
+    maven("https://maven.fabricmc.net")
+    maven("https://maven.neoforged.net/releases")
+    maven("https://libraries.minecraft.net")
+
+    // The version manifest identifies the two ProGuard mapping files by content hash.
+    ivy("https://piston-data.mojang.com/v1/objects") {
+        patternLayout {
+            artifact("[revision]/[artifact].[ext]")
+        }
+        metadataSources {
+            artifact()
+        }
+        content {
+            includeGroup("mojang.mappings")
+        }
     }
 }
-version = "${gradleutils.version}+$versionLoaderUpstream+$versionMc"
-println("Version: $version")
+
+dependencies {
+    clientMappings("mojang.mappings:client:${libs.versions.clientMappings.get()}@txt")
+    serverMappings("mojang.mappings:server:${libs.versions.serverMappings.get()}@txt")
+    yarnMappings(libs.yarn)
+    "mappingImplementation"(libs.mapping.io)
+
+    api(libs.srgutils)
+    implementation(libs.sat4j)
+    shade(libs.srgutils)
+    shade(libs.sat4j)
+
+    compileOnly(libs.fml)
+    compileOnly(libs.annotations)
+    testCompileOnly(libs.annotations)
+    testImplementation(platform(libs.junit.bom))
+    testImplementation(libs.junit.jupiter)
+    testRuntimeOnly(libs.junit.launcher)
+}
+
+val mappingOutput = layout.buildDirectory.dir("generated/mappings")
+val generateMappings by tasks.registering(JavaExec::class) {
+    classpath = mapping.runtimeClasspath
+    mainClass = "org.sinytra.loader.GenerateMappings"
+
+    inputs.files(clientMappings, serverMappings, yarnMappings).withPathSensitivity(PathSensitivity.NONE)
+    outputs.dir(mappingOutput)
+    doFirst {
+        args(
+            clientMappings.singleFile,
+            serverMappings.singleFile,
+            yarnMappings.singleFile,
+            mappingOutput.get().asFile
+        )
+    }
+}
+
+tasks {
+    processResources {
+        from(generateMappings)
+        exclude("META-INF/MANIFEST.MF")
+    }
+
+    withType<JavaCompile>().configureEach {
+        options.encoding = "UTF-8"
+    }
+
+    withType<Jar>().configureEach {
+        isPreserveFileTimestamps = false
+        isReproducibleFileOrder = true
+    }
+
+    listOf(jar, shadowJar).forEach { archive ->
+        archive.configure {
+            manifest.attributes(
+                "FMLModType" to "LIBRARY",
+                "Automatic-Module-Name" to "net.fabricmc.loader",
+                "Implementation-Version" to project.version
+            )
+        }
+    }
+
+    shadowJar {
+        configurations = listOf(shade)
+        relocate("net.neoforged.srgutils", "reloc.net.neoforged.srgutils")
+        relocate("org.sat4j", "reloc.org.sat4j")
+        archiveClassifier.set("full")
+    }
+
+    assemble {
+        dependsOn(shadowJar)
+    }
+
+    test {
+        useJUnitPlatform()
+    }
+}
 
 license {
     header("HEADER")
@@ -49,144 +127,15 @@ license {
     exclude("**/*.properties")
 }
 
-val yarnMappings: Configuration by configurations.creating
-val shade: Configuration by configurations.creating
-
-java {
-    toolchain.languageVersion.set(JavaLanguageVersion.of(21))
-    withSourcesJar()
-}
-
-sourceSets {
-    main {
-        java {
-            srcDir("src/main/legacyJava")
-        }
-    }
-}
-
-configurations {
-    implementation {
-        extendsFrom(shade)
-    }
-}
-
-repositories {
-    mavenCentral()
-    maven {
-        name = "FabricMC"
-        url = uri("https://maven.fabricmc.net")
-    }
-    maven {
-        name = "Mojank"
-        url = uri("https://libraries.minecraft.net/")
-    }
-    maven {
-        name = "NeoForged"
-        url = uri("https://maven.neoforged.net/releases")
-    }
-}
-
-dependencies {
-    minecraft(group = "com.mojang", name = "minecraft", version = versionMc)
-    mappings(loom.officialMojangMappings())
-    neoForge(group = "net.neoforged", name = "neoforge", version = versionForge)
-    yarnMappings(group = "net.fabricmc", name = "yarn", version = versionYarn)
-
-    shade(api(include("net.minecraftforge:srgutils:0.5.4")!!)!!)
-    shade(include("org.ow2.sat4j:org.ow2.sat4j.core:2.3.6")!!)
-    shade(include("org.ow2.sat4j:org.ow2.sat4j.pb:2.3.6")!!)
-
-    testCompileOnly("org.jetbrains:annotations:23.0.0")
-    // Unit testing for mod metadata
-    testImplementation("org.junit.jupiter:junit-jupiter:5.9.2")
-}
-
-val downloadMojmaps by tasks.registering {
-    val outputDir = project.layout.buildDirectory.dir(name).get()
-    val outputFile = outputDir.file("mojmap.tsrg")
-    inputs.property("versionMc", versionMc)
-    outputs.file(outputFile)
-    extra["outputFile"] = outputFile.asFile
-
-    doLast {
-        val cache = project.layout.buildDirectory.dir("tmp/$name").get()
-        val provider =
-            MinecraftMetadataProvider::class.java.declaredConstructors[0].apply { isAccessible = true }.newInstance(
-                MinecraftMetadataProvider.Options.create(versionMc, project),
-                Function<String, DownloadBuilder> { Download.create(it) }
-            ) as MinecraftMetadataProvider
-
-        val clientMappingsPath = cache.file("mojang/client.txt").asFile.toPath()
-        val serverMappingsPath = cache.file("mojang/server.txt").asFile.toPath()
-
-        val clientMappings = provider.versionMeta.download("client_mappings")
-        Download.create(clientMappings.url)
-            .sha1(clientMappings.sha1)
-            .downloadPath(clientMappingsPath)
-        val serverMappings = provider.versionMeta.download("server_mappings")
-        Download.create(serverMappings.url)
-            .sha1(serverMappings.sha1)
-            .downloadPath(serverMappingsPath)
-
-        val mojMaps = MojangMappingLayer(
-            versionMc,
-            clientMappingsPath,
-            serverMappingsPath,
-            true,
-            project.logger,
-            MojangMappingsSpec.SilenceLicenseOption { true })
-        val mappings = MemoryMappingTree()
-        mojMaps.visit(mappings)
-        outputFile.asFile.toPath().writeText(
-            Tsrg2Writer.serialize(mappings),
-            Charsets.UTF_8,
-            StandardOpenOption.CREATE,
-            StandardOpenOption.TRUNCATE_EXISTING
-        )
-    }
-}
-
-val createMappings by tasks.registering(GenerateMergedMappingsTask::class) {
-    dependsOn(downloadMojmaps)
-    inputYarnMappings.set { yarnMappings.singleFile }
-    inputMojangMappings.set { downloadMojmaps.get().extra["outputFile"] as File }
-}
-
-val createTinyMappings by tasks.registering {
-    dependsOn(createMappings)
-    val output = layout.buildDirectory.dir(name).get().file("output.tiny")
-    outputs.file(output)
-
-    doFirst {
-        val mappings = MemoryMappingTree()
-        MappingReader.read(createMappings.get().outputFile.get().asFile.toPath(), mappings)
-        mappings.accept(MappingWriter.create(output.asFile.toPath(), MappingFormat.TINY_FILE))
-    }
-}
-
-tasks {
-    setOf(jar, shadowJar).forEach { provider ->
-        provider.configure {
-            from(createMappings.flatMap { it.outputFile }) { rename { "mappings.tsrg" } }
-            from(createTinyMappings.map { it.outputs.files.singleFile }) { rename { "mappings/mappings.tiny" } }
-            manifest.attributes(
-                "FMLModType" to "LIBRARY",
-                "Automatic-Module-Name" to "net.fabricmc.loader",
-                "Implementation-Version" to archiveVersion.get()
-            )
-        }
-    }
-
-    shadowJar {
-        configurations = listOf(shade)
-        relocate("net.minecraftforge.srgutils", "reloc.net.minecraftforge.srgutils")
-        relocate("org.sat4j", "reloc.org.sat4j")
-        archiveClassifier.set("full")
-    }
-
-    assemble {
-        dependsOn(shadowJar)
+spotless {
+    ratchetFrom("29b610cb7394e5702a6b99b5081218186acc8c6f")
+    java {
+        target("src/**/*.java")
+        eclipse("4.35").configFile("codeformat/eclipse.xml")
+        importOrderFile("codeformat/loader.importorder")
+        removeUnusedImports()
+        trimTrailingWhitespace()
+        endWithNewline()
     }
 }
 
@@ -198,73 +147,13 @@ publishing {
     }
 
     repositories {
-        maven {
-            name = "Su5eD"
-            url = uri("https://maven.su5ed.dev/releases")
-            credentials {
-                username = System.getenv("MAVEN_USER") ?: "not"
-                password = System.getenv("MAVEN_PASSWORD") ?: "set"
+        providers.environmentVariable("MAVEN_URL").orNull?.let { endpoint ->
+            maven(endpoint) {
+                credentials {
+                    username = providers.environmentVariable("MAVEN_USER").orNull
+                    password = providers.environmentVariable("MAVEN_PASSWORD").orNull
+                }
             }
         }
-    }
-}
-
-@CacheableTask
-open class GenerateMergedMappingsTask : DefaultTask() {
-    @get:InputFile
-    @get:PathSensitive(PathSensitivity.RELATIVE)
-    val inputYarnMappings: RegularFileProperty = project.objects.fileProperty()
-
-    @get:InputFile
-    @get:PathSensitive(PathSensitivity.RELATIVE)
-    val inputMojangMappings: RegularFileProperty = project.objects.fileProperty()
-
-    @get:OutputFile
-    val outputFile: RegularFileProperty =
-        project.objects.fileProperty().convention(project.layout.buildDirectory.file("$name/output.tsrg"))
-
-    @TaskAction
-    fun execute() {
-        // OFFICIAL -> MOJANG -> INTERMEDIARY
-        val yarnTree = MemoryMappingTree()
-        val renamer = MappingNsRenamer(
-            yarnTree, mapOf(
-                MappingsNamespace.NAMED.toString() to MappingsNamespace.MOJANG.toString()
-            )
-        )
-        MappingReader.read(inputMojangMappings.get().asFile.toPath(), renamer)
-        FileSystems.newFileSystem(inputYarnMappings.asFile.get().toPath()).use {
-            val mappings = it.getPath("mappings", "mappings.tiny")
-            val selector = MappingDstNsReorder(yarnTree, MappingsNamespace.INTERMEDIARY.toString())
-            MappingReader.read(mappings, selector)
-        }
-
-        // Filter out entries for which there is no mojang mapping
-        val filtered = MemoryMappingTree()
-        val toOfiSource = MappingSourceNsSwitch(filtered, MappingsNamespace.OFFICIAL.toString())
-        val toMojSource = MappingSourceNsSwitch(toOfiSource, MappingsNamespace.MOJANG.toString(), true)
-        val toInterSource = MappingSourceNsSwitch(toMojSource, MappingsNamespace.INTERMEDIARY.toString(), true)
-        yarnTree.accept(toInterSource)
-
-        // OFFICIAL -> INTERMEDIARY -> MOJANG
-        val completed = MemoryMappingTree()
-        val reorder = MappingDstNsReorder(
-            completed,
-            MappingsNamespace.INTERMEDIARY.toString(),
-            MappingsNamespace.MOJANG.toString()
-        )
-        val completer = MappingNsCompleter(
-            reorder,
-            mapOf(MappingsNamespace.INTERMEDIARY.toString() to MappingsNamespace.OFFICIAL.toString())
-        )
-        filtered.accept(completer)
-
-        // OFFICIAL -> INTERMEDIARY -> MOJANG
-        outputFile.get().asFile.toPath().writeText(
-            Tsrg2Writer.serialize(completed),
-            Charsets.UTF_8,
-            StandardOpenOption.CREATE,
-            StandardOpenOption.TRUNCATE_EXISTING
-        )
     }
 }
