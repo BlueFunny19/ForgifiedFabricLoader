@@ -13,7 +13,7 @@ Players should not put this jar or the original Fabric Loader in `mods`. Connect
 
 ## Build and use
 
-Use JDK 21. On Windows, replace `./gradlew` with `gradlew.bat`.
+Use JDK 21 and a full Git clone. Spotless compares against a historical commit that a shallow clone or source ZIP may lack. On Windows, replace `./gradlew` with `gradlew.bat`.
 
 ```sh
 ./gradlew clean build publishToMavenLocal

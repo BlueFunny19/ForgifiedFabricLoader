@@ -13,7 +13,7 @@
 
 ## 构建与使用
 
-使用 JDK 21。Windows 下将 `./gradlew` 换成 `gradlew.bat`。
+使用 JDK 21 并完整克隆 Git 仓库，浅克隆或源码 ZIP 可能缺少 Spotless 检查所需的历史提交。Windows 下将 `./gradlew` 换成 `gradlew.bat`。
 
 ```sh
 ./gradlew clean build publishToMavenLocal
