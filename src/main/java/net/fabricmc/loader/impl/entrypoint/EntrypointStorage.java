@@ -16,6 +16,15 @@
 
 package net.fabricmc.loader.impl.entrypoint;
 
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.IdentityHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.function.Supplier;
+
 import net.fabricmc.loader.api.EntrypointException;
 import net.fabricmc.loader.api.LanguageAdapter;
 import net.fabricmc.loader.api.LanguageAdapterException;
@@ -25,242 +34,254 @@ import net.fabricmc.loader.impl.metadata.EntrypointMetadata;
 import net.fabricmc.loader.impl.util.log.Log;
 import net.fabricmc.loader.impl.util.log.LogCategory;
 
-import java.util.*;
-import java.util.function.Supplier;
-
 public final class EntrypointStorage {
-	interface Entry {
-		<T> T getOrCreate(Class<T> type) throws Exception;
-		boolean isOptional();
+    interface Entry {
+        <T> T getOrCreate(Class<T> type) throws Exception;
+        boolean isOptional();
 
-		ModContainerImpl getModContainer();
+        ModContainerImpl getModContainer();
 
-		String getDefinition();
-		
-		Collection<Object> getInstances();
-	}
+        String getDefinition();
 
-	@SuppressWarnings("deprecation")
-	private static class OldEntry implements Entry {
-		private static final net.fabricmc.loader.language.LanguageAdapter.Options options = net.fabricmc.loader.language.LanguageAdapter.Options.Builder.create()
-				.missingSuperclassBehaviour(net.fabricmc.loader.language.LanguageAdapter.MissingSuperclassBehavior.RETURN_NULL)
-				.build();
+        void collectInstances(Collection<Object> instances);
+    }
 
-		private final ModContainerImpl mod;
-		private final String languageAdapter;
-		private final String value;
-		private Object object;
+    @SuppressWarnings("deprecation")
+    private static class OldEntry implements Entry {
+        private static final net.fabricmc.loader.language.LanguageAdapter.Options options = net.fabricmc.loader.language.LanguageAdapter.Options.Builder
+                .create()
+                .missingSuperclassBehaviour(
+                        net.fabricmc.loader.language.LanguageAdapter.MissingSuperclassBehavior.RETURN_NULL)
+                .build();
 
-		private OldEntry(ModContainerImpl mod, String languageAdapter, String value) {
-			this.mod = mod;
-			this.languageAdapter = languageAdapter;
-			this.value = value;
-		}
+        private final ModContainerImpl mod;
+        private final String languageAdapter;
+        private final String value;
+        private Object object;
 
-		@Override
-		public String toString() {
-			return mod.getInfo().getId() + "->" + value;
-		}
+        private OldEntry(ModContainerImpl mod, String languageAdapter, String value) {
+            this.mod = mod;
+            this.languageAdapter = languageAdapter;
+            this.value = value;
+        }
 
-		@SuppressWarnings({ "unchecked" })
-		@Override
-		public synchronized <T> T getOrCreate(Class<T> type) throws Exception {
-			if (object == null) {
-				net.fabricmc.loader.language.LanguageAdapter adapter = (net.fabricmc.loader.language.LanguageAdapter) Class.forName(languageAdapter, true, Thread.currentThread().getContextClassLoader()).getConstructor().newInstance();
-				object = adapter.createInstance(value, options);
-			}
+        @Override
+        public String toString() {
+            return mod.getInfo().getId() + "->" + value;
+        }
 
-			if (object == null || !type.isAssignableFrom(object.getClass())) {
-				return null;
-			} else {
-				return (T) object;
-			}
-		}
+        @SuppressWarnings({"unchecked"})
+        @Override
+        public synchronized <T> T getOrCreate(Class<T> type) throws Exception {
+            if (object == null) {
+                net.fabricmc.loader.language.LanguageAdapter adapter = (net.fabricmc.loader.language.LanguageAdapter) Class
+                        .forName(languageAdapter, true, Thread.currentThread().getContextClassLoader()).getConstructor()
+                        .newInstance();
+                object = adapter.createInstance(value, options);
+            }
 
-		@Override
-		public boolean isOptional() {
-			return true;
-		}
+            if (object == null || !type.isAssignableFrom(object.getClass())) {
+                return null;
+            } else {
+                return (T) object;
+            }
+        }
 
-		@Override
-		public ModContainerImpl getModContainer() {
-			return mod;
-		}
+        @Override
+        public boolean isOptional() {
+            return true;
+        }
 
-		@Override
-		public String getDefinition() {
-			return value;
-		}
+        @Override
+        public ModContainerImpl getModContainer() {
+            return mod;
+        }
 
-		@Override
-		public Collection<Object> getInstances() {
-			return List.of(object);
-		}
-	}
+        @Override
+        public String getDefinition() {
+            return value;
+        }
 
-	private static final class NewEntry implements Entry {
-		private final ModContainerImpl mod;
-		private final Supplier<LanguageAdapter> adapter;
-		private final String value;
-		private final Map<Class<?>, Object> instanceMap;
+        @Override
+        public synchronized void collectInstances(Collection<Object> instances) {
+            if (object != null) {
+                instances.add(object);
+            }
+        }
+    }
 
-		NewEntry(ModContainerImpl mod, Supplier<LanguageAdapter> adapter, String value) {
-			this.mod = mod;
-			this.adapter = adapter;
-			this.value = value;
-			this.instanceMap = new IdentityHashMap<>(1);
-		}
+    private static final class NewEntry implements Entry {
+        private final ModContainerImpl mod;
+        private final Supplier<LanguageAdapter> adapter;
+        private final String value;
+        private final Map<Class<?>, Object> instanceMap;
 
-		@Override
-		public String toString() {
-			return mod.getMetadata().getId() + "->(0.3.x)" + value;
-		}
+        NewEntry(ModContainerImpl mod, Supplier<LanguageAdapter> adapter, String value) {
+            this.mod = mod;
+            this.adapter = adapter;
+            this.value = value;
+            this.instanceMap = new IdentityHashMap<>(1);
+        }
 
-		@SuppressWarnings("unchecked")
-		@Override
-		public synchronized <T> T getOrCreate(Class<T> type) throws Exception {
-			// this impl allows reentrancy (unlike computeIfAbsent)
-			T ret = (T) instanceMap.get(type);
+        @Override
+        public String toString() {
+            return mod.getMetadata().getId() + "->(0.3.x)" + value;
+        }
 
-			if (ret == null) {
-				ret = adapter.get().create(mod, value, type);
-				assert ret != null;
-				T prev = (T) instanceMap.putIfAbsent(type, ret);
-				if (prev != null) ret = prev;
-			}
+        @SuppressWarnings("unchecked")
+        @Override
+        public synchronized <T> T getOrCreate(Class<T> type) throws Exception {
+            // this impl allows reentrancy (unlike computeIfAbsent)
+            T ret = (T) instanceMap.get(type);
 
-			return ret;
-		}
+            if (ret == null) {
+                ret = adapter.get().create(mod, value, type);
+                assert ret != null;
+                T prev = (T) instanceMap.putIfAbsent(type, ret);
+                if (prev != null)
+                    ret = prev;
+            }
 
-		@Override
-		public boolean isOptional() {
-			return false;
-		}
+            return ret;
+        }
 
-		@Override
-		public ModContainerImpl getModContainer() {
-			return mod;
-		}
+        @Override
+        public boolean isOptional() {
+            return false;
+        }
 
-		@Override
-		public String getDefinition() {
-			return value;
-		}
+        @Override
+        public ModContainerImpl getModContainer() {
+            return mod;
+        }
 
-		@Override
-		public Collection<Object> getInstances() {
-			return instanceMap.values();
-		}
-	}
+        @Override
+        public String getDefinition() {
+            return value;
+        }
 
-	private final Map<String, List<Entry>> entryMap = new HashMap<>();
-	private Map<String, Collection<Object>> modInstances;
-	
-	public Map<String, Collection<Object>> getModInstances() {
-		if (modInstances == null) {
-			modInstances = new HashMap<>();
-			for (List<Entry> entries : entryMap.values()) {
-				for (Entry entry : entries) {
-					modInstances.put(entry.getModContainer().getMetadata().getId(), entry.getInstances());
-				}
-			}
-		}
-		return modInstances;
-	}
+        @Override
+        public synchronized void collectInstances(Collection<Object> instances) {
+            instances.addAll(instanceMap.values());
+        }
+    }
 
-	private List<Entry> getOrCreateEntries(String key) {
-		return entryMap.computeIfAbsent(key, (z) -> new ArrayList<>());
-	}
+    private final Map<String, List<Entry>> entryMap = new HashMap<>();
 
-	public void addDeprecated(ModContainerImpl modContainer, String adapter, String value) throws ClassNotFoundException, LanguageAdapterException {
-		Log.debug(LogCategory.ENTRYPOINT, "Registering 0.3.x old-style initializer %s for mod %s", value, modContainer.getMetadata().getId());
-		OldEntry oe = new OldEntry(modContainer, adapter, value);
-		getOrCreateEntries("main").add(oe);
-		getOrCreateEntries("client").add(oe);
-		getOrCreateEntries("server").add(oe);
-	}
+    public Map<String, Collection<Object>> getModInstances() {
+        // Lazy entries can materialize after a query. A legacy entry is shared by three keys.
+        Map<String, Collection<Object>> instances = new HashMap<>();
+        for (List<Entry> entries : entryMap.values()) {
+            for (Entry entry : entries) {
+                String id = entry.getModContainer().getMetadata().getId();
+                entry.collectInstances(
+                        instances.computeIfAbsent(id, key -> Collections.newSetFromMap(new IdentityHashMap<>())));
+            }
+        }
+        return instances;
+    }
 
-	public void add(ModContainerImpl modContainer, String key, EntrypointMetadata metadata, Map<String, Supplier<LanguageAdapter>> adapterMap) throws Exception {
-		if (!adapterMap.containsKey(metadata.getAdapter())) {
-			throw new Exception("Could not find adapter '" + metadata.getAdapter() + "' (mod " + modContainer.getMetadata().getId() + "!)");
-		}
+    private List<Entry> getOrCreateEntries(String key) {
+        return entryMap.computeIfAbsent(key, (z) -> new ArrayList<>());
+    }
 
-		Log.debug(LogCategory.ENTRYPOINT, "Registering new-style initializer %s for mod %s (key %s)", metadata.getValue(), modContainer.getMetadata().getId(), key);
-		getOrCreateEntries(key).add(new NewEntry(
-				modContainer, adapterMap.get(metadata.getAdapter()), metadata.getValue()
-				));
-	}
+    public void addDeprecated(ModContainerImpl modContainer, String adapter, String value)
+            throws ClassNotFoundException, LanguageAdapterException {
+        Log.debug(LogCategory.ENTRYPOINT, "Registering 0.3.x old-style initializer %s for mod %s", value,
+                modContainer.getMetadata().getId());
+        OldEntry oe = new OldEntry(modContainer, adapter, value);
+        getOrCreateEntries("main").add(oe);
+        getOrCreateEntries("client").add(oe);
+        getOrCreateEntries("server").add(oe);
+    }
 
-	public boolean hasEntrypoints(String key) {
-		return entryMap.containsKey(key);
-	}
+    public void add(ModContainerImpl modContainer, String key, EntrypointMetadata metadata,
+            Map<String, Supplier<LanguageAdapter>> adapterMap) throws Exception {
+        if (!adapterMap.containsKey(metadata.getAdapter())) {
+            throw new Exception("Could not find adapter '" + metadata.getAdapter() + "' (mod "
+                    + modContainer.getMetadata().getId() + "!)");
+        }
 
-	@SuppressWarnings("deprecation")
-	public <T> List<T> getEntrypoints(String key, Class<T> type) {
-		List<Entry> entries = entryMap.get(key);
-		if (entries == null) return Collections.emptyList();
+        Log.debug(LogCategory.ENTRYPOINT, "Registering new-style initializer %s for mod %s (key %s)",
+                metadata.getValue(), modContainer.getMetadata().getId(), key);
+        getOrCreateEntries(key).add(new NewEntry(
+                modContainer, adapterMap.get(metadata.getAdapter()), metadata.getValue()));
+    }
 
-		EntrypointException exception = null;
-		List<T> results = new ArrayList<>(entries.size());
+    public boolean hasEntrypoints(String key) {
+        return entryMap.containsKey(key);
+    }
 
-		for (Entry entry : entries) {
-			try {
-				T result = entry.getOrCreate(type);
+    @SuppressWarnings("deprecation")
+    public <T> List<T> getEntrypoints(String key, Class<T> type) {
+        List<Entry> entries = entryMap.get(key);
+        if (entries == null)
+            return Collections.emptyList();
 
-				if (result != null) {
-					results.add(result);
-				}
-			} catch (Throwable t) {
-				if (exception == null) {
-					exception = new EntrypointException(key, entry.getModContainer().getMetadata().getId(), t);
-				} else {
-					exception.addSuppressed(t);
-				}
-			}
-		}
+        EntrypointException exception = null;
+        List<T> results = new ArrayList<>(entries.size());
 
-		if (exception != null) {
-			throw exception;
-		}
+        for (Entry entry : entries) {
+            try {
+                T result = entry.getOrCreate(type);
 
-		return results;
-	}
+                if (result != null) {
+                    results.add(result);
+                }
+            } catch (Throwable t) {
+                if (exception == null) {
+                    exception = new EntrypointException(key, entry.getModContainer().getMetadata().getId(), t);
+                } else {
+                    exception.addSuppressed(t);
+                }
+            }
+        }
 
-	@SuppressWarnings("deprecation")
-	public <T> List<EntrypointContainer<T>> getEntrypointContainers(String key, Class<T> type) {
-		List<Entry> entries = entryMap.get(key);
-		if (entries == null) return Collections.emptyList();
+        if (exception != null) {
+            throw exception;
+        }
 
-		List<EntrypointContainer<T>> results = new ArrayList<>(entries.size());
-		EntrypointException exc = null;
+        return results;
+    }
 
-		for (Entry entry : entries) {
-			EntrypointContainerImpl<T> container;
+    @SuppressWarnings("deprecation")
+    public <T> List<EntrypointContainer<T>> getEntrypointContainers(String key, Class<T> type) {
+        List<Entry> entries = entryMap.get(key);
+        if (entries == null)
+            return Collections.emptyList();
 
-			if (entry.isOptional()) {
-				try {
-					T instance = entry.getOrCreate(type);
-					if (instance == null) continue;
+        List<EntrypointContainer<T>> results = new ArrayList<>(entries.size());
+        EntrypointException exc = null;
 
-					container = new EntrypointContainerImpl<>(entry, instance);
-				} catch (Throwable t) {
-					if (exc == null) {
-						exc = new EntrypointException(key, entry.getModContainer().getMetadata().getId(), t);
-					} else {
-						exc.addSuppressed(t);
-					}
+        for (Entry entry : entries) {
+            EntrypointContainerImpl<T> container;
 
-					continue;
-				}
-			} else {
-				container = new EntrypointContainerImpl<>(key, type, entry);
-			}
+            if (entry.isOptional()) {
+                try {
+                    T instance = entry.getOrCreate(type);
+                    if (instance == null)
+                        continue;
 
-			results.add(container);
-		}
+                    container = new EntrypointContainerImpl<>(entry, instance);
+                } catch (Throwable t) {
+                    if (exc == null) {
+                        exc = new EntrypointException(key, entry.getModContainer().getMetadata().getId(), t);
+                    } else {
+                        exc.addSuppressed(t);
+                    }
 
-		if (exc != null) throw exc;
+                    continue;
+                }
+            } else {
+                container = new EntrypointContainerImpl<>(key, type, entry);
+            }
 
-		return results;
-	}
+            results.add(container);
+        }
+
+        if (exc != null)
+            throw exc;
+
+        return results;
+    }
 }
