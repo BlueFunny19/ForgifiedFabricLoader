@@ -153,15 +153,4 @@ publishing {
             from(components["java"])
         }
     }
-
-    repositories {
-        providers.environmentVariable("MAVEN_URL").orNull?.let { endpoint ->
-            maven(endpoint) {
-                credentials {
-                    username = providers.environmentVariable("MAVEN_USER").orNull
-                    password = providers.environmentVariable("MAVEN_PASSWORD").orNull
-                }
-            }
-        }
-    }
 }
