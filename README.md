@@ -1,47 +1,28 @@
 # Forgified Fabric Loader
 
-[![Release](https://github.com/Sinytra/ForgifiedFabricLoader/actions/workflows/release.yml/badge.svg)](https://github.com/Sinytra/ForgifiedFabricLoader/actions/workflows/release.yml)
-[![Latest Release](https://maven.su5ed.dev/api/badge/latest/releases/dev/su5ed/sinytra/fabric-loader?color=2280e0&name=Latest%20Release)](https://maven.su5ed.dev/#/releases/dev/su5ed/sinytra/fabric-loader)
-[![License](https://img.shields.io/github/license/sinytra/ForgifiedFabricLoader?color=orange)](https://github.com/Sinytra/ForgifiedFabricLoader/blob/1.20.1/LICENSE)
+English | [中文](README.zh.md)
 
-An implementation of Fabric Loader api on top of NeoForged's Fancy Mod Loader, allowing NeoForge mods to access game information as
-well as other mod containers. Useful for cross-platform mod development.
+> [!WARNING]
+> OpenAI Codex wrote almost all code added or changed in this fork. The maintainer provides ideas, designs requirements and manages the AI-assisted engineering process, but cannot review all of the code. If you are uncomfortable with this, do not use this fork.
 
-### Supported Features
-
-- Accessing FML mod containers/metadata
-- Mapping resolver
-- Environmental and game information
-
-### Unsupported Features
-
-- Mod initializers
-- Loading Fabric mods
+This library exposes Fabric Loader APIs on NeoForge for **Minecraft 1.21.1**. It provides mod metadata, mapping resolution and environment information. Loading Fabric mods and invoking their entrypoints requires [Connector](https://github.com/BlueFunny19/Connector/tree/neoforge/1.21.1).
 
 ## Installation
 
-### Users
+Players should not put this jar or the original Fabric Loader in `mods`. Connector includes this library. [Forgified Fabric API](https://github.com/BlueFunny19/ForgifiedFabricAPI/tree/neoforge/1.21.1) also carries a loader for standalone use.
 
-The Forgified Fabric Loader is bundled with the
-main [Forgified Fabric API](https://github.com/Sinytra/ForgifiedFabricAPI) jar. If you already have that installed, no
-additional steps are required.
+## Build and use
 
-### Developers
+Use JDK 21. On Windows, replace `./gradlew` with `gradlew.bat`.
 
-In development environments, the Forgified Fabric Loader is downloaded as a dependency of the Forgified Fabric API.
-This is going to be the case for most developers. See
-the [Forgified Fabric API](https://github.com/Sinytra/ForgifiedFabricAPI) repository for installation instructions.
+```sh
+./gradlew clean build publishToMavenLocal
+```
 
-If you wish to depend on the Forgified Fabric Loader alone, it is published at `https://maven.su5ed.dev/releases`
-under the `org.sinytra:fabric-loader` identifier. The versioning scheme follows
-a `{impl_version}+{upstream_version}+{mc_version}` pattern.
+The build generates mappings for Minecraft 1.21.1. Compile against `org.sinytra:forgified-fabric-loader:2.5.70-bf.1+0.19.5+1.21.1` from your local Maven repository and resolve dependencies from Maven Central and `https://maven.neoforged.net/releases`. The `full` classifier bundles the relocated runtime libraries. Do not ship both variants.
 
-#### NESTED JARS NOTE
+To work on Connector, check out this branch as `forgified-fabric-loader` next to `connector`. Its composite build uses the library directly.
 
-In case your mods bundles Fabric API modules rather than depending on the entire mod, keep in mind certain parts of the
-API might depend on the Forgified Fabric Loader, in which case you'll have to bundle it as well.
-More information can be found on FFAPI's repository.
+## Credits and license
 
-## License
-
-Licensed under the Apache License 2.0.
+Based on [Sinytra/ForgifiedFabricLoader](https://github.com/Sinytra/ForgifiedFabricLoader) and [FabricMC/fabric-loader](https://github.com/FabricMC/fabric-loader). [Apache License 2.0](LICENSE).
