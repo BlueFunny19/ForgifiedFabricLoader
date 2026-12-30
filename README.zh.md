@@ -5,7 +5,7 @@
 > [!WARNING]
 > 本 Fork 新增和修改的代码几乎全部由 OpenAI Codex 编写。维护者只提供思路、设计需求并以工程化方式使用 AI，无法完整审查所有代码。介意者请勿使用。
 
-本库为 **Minecraft 26.3 的 NeoForge** 提供 Fabric Loader 接口，包括模组元数据、名称映射和运行环境信息。加载 Fabric 模组并调用其入口点需要 [Connector](https://github.com/BlueFunny19/Connector/tree/neoforge/26.3)。
+本库为 **Minecraft 26.3 的 NeoForge** 提供 Fabric Loader 接口，包括模组元数据、名称映射和运行环境信息。Launchpad 可以直接加载明确声明支持它的 Fabric 模组并调用入口点。其他 Fabric 模组的兼容转换请使用 [Connector](https://github.com/BlueFunny19/Connector/tree/neoforge/26.3)。
 
 ## 安装
 

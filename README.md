@@ -5,7 +5,7 @@ English | [中文](README.zh.md)
 > [!WARNING]
 > OpenAI Codex wrote almost all code added or changed in this fork. The maintainer provides ideas, designs requirements and manages the AI-assisted engineering process, but cannot review all of the code. If you are uncomfortable with this, do not use this fork.
 
-This library implements Fabric Loader APIs on **NeoForge for Minecraft 26.3**. It exposes mod metadata, mappings and environment information. Loading Fabric mods and invoking their entrypoints requires [Connector](https://github.com/BlueFunny19/Connector/tree/neoforge/26.3).
+This library implements Fabric Loader APIs on **NeoForge for Minecraft 26.3**. It exposes mod metadata, mappings and environment information. Launchpad can load Fabric mods that explicitly opt in and run their entrypoints. For general Fabric mod compatibility, use [Connector](https://github.com/BlueFunny19/Connector/tree/neoforge/26.3).
 
 ## Installation
 
