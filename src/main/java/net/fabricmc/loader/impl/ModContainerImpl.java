@@ -16,20 +16,23 @@
 
 package net.fabricmc.loader.impl;
 
-import net.fabricmc.loader.api.ModContainer;
-import net.fabricmc.loader.api.metadata.ModOrigin;
-import net.fabricmc.loader.impl.discovery.FMLMetadataWrapper;
-import net.fabricmc.loader.impl.metadata.LoaderModMetadata;
-import net.fabricmc.loader.impl.metadata.ModOriginImpl;
-import net.neoforged.neoforgespi.language.IModInfo;
+// Modified for the NeoForge 26.3 backport of Fabric Loader 0.20.1.
 
 import java.io.File;
-import java.nio.file.FileSystems;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.*;
 import java.util.stream.Collectors;
+
+import net.fabricmc.loader.api.ModContainer;
+import net.fabricmc.loader.api.metadata.ModOrigin;
+import net.fabricmc.loader.impl.discovery.FMLMetadataWrapper;
+import net.fabricmc.loader.impl.metadata.LoaderModMetadata;
+import net.fabricmc.loader.impl.metadata.ModOriginImpl;
+import net.fabricmc.loader.impl.util.FileSystemUtil;
+
+import net.neoforged.neoforgespi.language.IModInfo;
 
 @SuppressWarnings("deprecation")
 public class ModContainerImpl extends net.fabricmc.loader.ModContainer {
@@ -39,15 +42,18 @@ public class ModContainerImpl extends net.fabricmc.loader.ModContainer {
     private final Collection<String> childModIds;
 
     public ModContainerImpl(IModInfo modInfo) {
-        this(modInfo, Optional.ofNullable((LoaderModMetadata) modInfo.getOwningFile().getFileProperties().get(Constants.METADATA))
-            .orElseGet(() -> new FMLMetadataWrapper(new FMLModMetadata(modInfo))));
+        this(modInfo,
+                Optional.ofNullable(
+                        (LoaderModMetadata) modInfo.getOwningFile().getFileProperties().get(Constants.METADATA))
+                        .orElseGet(() -> new FMLMetadataWrapper(new FMLModMetadata(modInfo))));
     }
 
     public ModContainerImpl(IModInfo modInfo, LoaderModMetadata metadata) {
         this.modInfo = modInfo;
         this.metadata = metadata;
         this.origin = new ModOriginImpl(List.of(this.modInfo.getOwningFile().getFile().getFilePath()));
-        this.childModIds = modInfo.getOwningFile().getMods().stream().filter(other -> other != modInfo).map(IModInfo::getDisplayName).collect(Collectors.toSet());
+        this.childModIds = modInfo.getOwningFile().getMods().stream().filter(other -> other != modInfo)
+                .map(IModInfo::getDisplayName).collect(Collectors.toSet());
     }
 
     @Override
@@ -63,8 +69,8 @@ public class ModContainerImpl extends net.fabricmc.loader.ModContainer {
     @Override
     public List<Path> getCodeSourcePaths() {
         return this.modInfo.getOwningFile().getFile().getContents().getContentRoots()
-            .stream()
-            .toList();
+                .stream()
+                .toList();
     }
 
     @Override
@@ -75,15 +81,16 @@ public class ModContainerImpl extends net.fabricmc.loader.ModContainer {
     @Override
     public List<Path> getRootPaths() {
         return this.modInfo.getOwningFile().getFile().getContents().getContentRoots()
-            .stream()
-            .map(ModContainerImpl::createInnerPath)
-            .toList();
+                .stream()
+                .map(ModContainerImpl::createInnerPath)
+                .toList();
     }
 
     @Override
     public Path getPath(String file) {
         Optional<Path> res = findPath(file);
-        if (res.isPresent()) return res.get();
+        if (res.isPresent())
+            return res.get();
 
         List<Path> roots = getRootPaths();
 
@@ -103,7 +110,8 @@ public class ModContainerImpl extends net.fabricmc.loader.ModContainer {
 
     @Override
     public Collection<ModContainer> getContainedMods() {
-        if (this.childModIds.isEmpty()) return Collections.emptyList();
+        if (this.childModIds.isEmpty())
+            return Collections.emptyList();
 
         List<ModContainer> ret = new ArrayList<>(this.childModIds.size());
 
@@ -130,7 +138,7 @@ public class ModContainerImpl extends net.fabricmc.loader.ModContainer {
             return path;
         }
         try {
-            return FileSystems.newFileSystem(path).getRootDirectories().iterator().next();
+            return FileSystemUtil.newReadOnlyJarFileSystem(path).getRootDirectories().iterator().next();
         } catch (Exception e) {
             return path;
         }

@@ -1,27 +1,25 @@
 plugins {
     `java-library`
     `maven-publish`
-    id("net.neoforged.moddev") version "2.0.141"
-    id("net.neoforged.licenser") version "0.7.5"
-    id("net.neoforged.gradleutils") version "5.1.0"
+    alias(libs.plugins.moddev)
+    alias(libs.plugins.licenser)
+    alias(libs.plugins.spotless)
 }
-
-val versionMc: String by rootProject
-val versionNeoForge: String by rootProject
-val versionLoaderUpstream: String by rootProject
 
 group = "org.sinytra"
-version = "0.0.0-SNAPSHOT"
+version = "${libs.versions.loader.get()}+${libs.versions.fabric.get()}+${libs.versions.minecraft.get()}"
 
-gradleutils.version {
-    branches {
-        suffixBranch()
-        suffixExemptedBranch(versionMc)
-        suffixExemptedBranch("26.1.x")
+spotless {
+    ratchetFrom("41d95140890c0e333d7b6e69ae33005fe98067e0")
+    java {
+        target("src/**/*.java")
+        eclipse("4.35").configFile("codeformat/eclipse.xml")
+        importOrderFile("codeformat/loader.importorder")
+        removeUnusedImports()
+        trimTrailingWhitespace()
+        endWithNewline()
     }
 }
-version = "${gradleutils.version}+$versionLoaderUpstream+$versionMc"
-println("Version: $version")
 
 license {
     header("HEADER")
@@ -44,7 +42,7 @@ sourceSets {
 
 neoForge {
     enable {
-        version = versionNeoForge
+        version = libs.versions.neoforge.get()
         isDisableRecompilation = true
     }
 }
@@ -66,13 +64,24 @@ repositories {
 }
 
 dependencies {
-    testCompileOnly("org.jetbrains:annotations:23.0.0")
-    // Unit testing for mod metadata
-    testImplementation("org.junit.jupiter:junit-jupiter:5.9.2")
-    testRuntimeOnly("org.junit.platform:junit-platform-launcher")
+    testCompileOnly(libs.annotations)
+    testCompileOnly(libs.mixin)
+    testImplementation(platform(libs.junit.bom))
+    testImplementation(libs.junit.jupiter)
+    testRuntimeOnly(libs.junit.launcher)
 }
 
 tasks {
+    withType<JavaCompile>().configureEach {
+        options.encoding = "UTF-8"
+    }
+    withType<Jar>().configureEach {
+        from("LICENSE") {
+            into("META-INF/licenses")
+            rename { "ForgifiedFabricLoader.txt" }
+        }
+    }
+
     jar {
         manifest.attributes(
             "FMLModType" to "LIBRARY",
@@ -86,8 +95,11 @@ tasks {
     }
 
     processResources {
-        inputs.property("versionLoaderUpstream", versionLoaderUpstream)
-        expand("fabric_loader_version" to versionLoaderUpstream)
+        val fabricVersion = libs.versions.fabric.get()
+        inputs.property("fabricVersion", fabricVersion)
+        filesMatching("net/fabricmc/loader/fabric_loader_version") {
+            expand("fabric_loader_version" to fabricVersion)
+        }
     }
 }
 
@@ -95,17 +107,6 @@ publishing {
     publications {
         create<MavenPublication>("mavenJava") {
             from(components["java"])
-        }
-    }
-
-    repositories {
-        maven {
-            name = "Su5eD"
-            url = uri("https://maven.su5ed.dev/releases")
-            credentials {
-                username = System.getenv("MAVEN_USER") ?: "not"
-                password = System.getenv("MAVEN_PASSWORD") ?: "set"
-            }
         }
     }
 }

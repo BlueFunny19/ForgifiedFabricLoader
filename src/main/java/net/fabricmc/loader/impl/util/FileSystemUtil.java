@@ -16,6 +16,8 @@
 
 package net.fabricmc.loader.impl.util;
 
+// Modified for the NeoForge 26.3 backport of Fabric Loader 0.20.1.
+
 import java.io.IOException;
 import java.net.URI;
 import java.net.URISyntaxException;
@@ -24,66 +26,92 @@ import java.nio.file.FileSystemAlreadyExistsException;
 import java.nio.file.FileSystemNotFoundException;
 import java.nio.file.FileSystems;
 import java.nio.file.Path;
-import java.util.Collections;
 import java.util.Map;
 import java.util.zip.ZipError;
 
 public final class FileSystemUtil {
-	public static class FileSystemDelegate implements AutoCloseable {
-		private final FileSystem fileSystem;
-		private final boolean owner;
+    public static class FileSystemDelegate implements AutoCloseable {
+        private final FileSystem fileSystem;
+        private final boolean owner;
 
-		public FileSystemDelegate(FileSystem fileSystem, boolean owner) {
-			this.fileSystem = fileSystem;
-			this.owner = owner;
-		}
+        public FileSystemDelegate(FileSystem fileSystem, boolean owner) {
+            this.fileSystem = fileSystem;
+            this.owner = owner;
+        }
 
-		public FileSystem get() {
-			return fileSystem;
-		}
+        public FileSystem get() {
+            return fileSystem;
+        }
 
-		@Override
-		public void close() throws IOException {
-			if (owner) {
-				fileSystem.close();
-			}
-		}
-	}
+        @Override
+        public void close() throws IOException {
+            if (owner) {
+                fileSystem.close();
+            }
+        }
+    }
 
-	private FileSystemUtil() { }
+    private FileSystemUtil() {
+    }
 
-	private static final Map<String, String> jfsArgsCreate = Collections.singletonMap("create", "true");
-	private static final Map<String, String> jfsArgsEmpty = Collections.emptyMap();
+    public enum AccessMode {
+        READ_ONLY(Map.of("accessMode", "readOnly")), // Supported by ZipFileSystem on Java 25 and later.
+        READ_WRITE(Map.of()), READ_WRITE_CREATE(Map.of("create", "true"));
 
-	public static FileSystemDelegate getJarFileSystem(Path path, boolean create) throws IOException {
-		return getJarFileSystem(path.toUri(), create);
-	}
+        private final Map<String, String> fsArgs;
 
-	public static FileSystemDelegate getJarFileSystem(URI uri, boolean create) throws IOException {
-		URI jarUri;
+        AccessMode(Map<String, String> fsArgs) {
+            this.fsArgs = fsArgs;
+        }
+    }
 
-		try {
-			jarUri = new URI("jar:" + uri.getScheme(), uri.getHost(), uri.getPath(), uri.getFragment());
-		} catch (URISyntaxException e) {
-			throw new IOException(e);
-		}
+    public static FileSystem newReadOnlyJarFileSystem(Path path) throws IOException {
+        // FML content roots can be paths from non-default providers that ZipFS cannot reopen by URI.
+        return FileSystems.newFileSystem(path, AccessMode.READ_ONLY.fsArgs);
+    }
 
-		boolean opened = false;
-		FileSystem ret = null;
+    public static FileSystemDelegate getJarFileSystem(Path path, boolean create) throws IOException {
+        return getJarFileSystem(path.toUri(), create);
+    }
 
-		try {
-			ret = FileSystems.getFileSystem(jarUri);
-		} catch (FileSystemNotFoundException ignore) {
-			try {
-				ret = FileSystems.newFileSystem(jarUri, create ? jfsArgsCreate : jfsArgsEmpty);
-				opened = true;
-			} catch (FileSystemAlreadyExistsException ignore2) {
-				ret = FileSystems.getFileSystem(jarUri);
-			} catch (IOException | ZipError e) {
-				throw new IOException("Error accessing "+uri+": "+e, e);
-			}
-		}
+    public static FileSystemDelegate getJarFileSystem(URI uri, boolean create) throws IOException {
+        return getJarFileSystem(uri, create ? AccessMode.READ_WRITE_CREATE : AccessMode.READ_WRITE);
+    }
 
-		return new FileSystemDelegate(ret, opened);
-	}
+    public static FileSystemDelegate getJarFileSystem(Path path, AccessMode accessMode) throws IOException {
+        return getJarFileSystem(path.toUri(), accessMode);
+    }
+
+    public static FileSystemDelegate getJarFileSystem(URI uri, AccessMode accessMode) throws IOException {
+        URI jarUri;
+
+        try {
+            jarUri = new URI("jar:" + uri.getScheme(), uri.getHost(), uri.getPath(), uri.getFragment());
+        } catch (URISyntaxException e) {
+            throw new IOException(e);
+        }
+
+        boolean opened = false;
+        FileSystem ret;
+
+        try {
+            ret = FileSystems.getFileSystem(jarUri);
+        } catch (FileSystemNotFoundException ignore) {
+            try {
+                ret = FileSystems.newFileSystem(jarUri, accessMode.fsArgs);
+                opened = true;
+            } catch (FileSystemAlreadyExistsException ignore2) {
+                ret = FileSystems.getFileSystem(jarUri);
+            } catch (IOException | ZipError e) {
+                throw new IOException("Error accessing " + uri + ": " + e, e);
+            }
+        }
+
+        if (!opened && accessMode != AccessMode.READ_ONLY && ret.isReadOnly()) {
+            throw new IllegalStateException(
+                    String.format("file %s is already open read-only and can't be reopened for writing", uri));
+        }
+
+        return new FileSystemDelegate(ret, opened);
+    }
 }
